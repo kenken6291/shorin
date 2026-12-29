@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>書林 3Dバーチャル書店</title>
+<meta name="description" content="木の棚のあいだを歩いて、本を手に取れるバーチャル書店">
+<meta name="theme-color" content="#efe2ca">
+<meta property="og:title" content="書林 3Dバーチャル書店">
+<meta property="og:description" content="木の棚のあいだを歩いて、本を手に取れるバーチャル書店">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23a8322a'/%3E%3Cpath d='M8 9h7v15H8zM17 9h7v15h-7z' fill='%23fff6e6'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@600;700;800&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap" media="print" onload="this.media='all'">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="shop" tabindex="0" aria-label="3Dの店内。矢印キーで見回せます。本の一覧は「売り場」ボタンからも開けます"></canvas>
+<canvas id="hero" aria-hidden="true"></canvas>
+<div id="tip" hidden></div>
+<div id="credit" hidden></div>
+
+<header id="bar">
+  <div class="left"><button id="logo" aria-label="書林 入口へ戻る"><span>書</span><span>林</span></button><button id="back" class="round" aria-label="棚に戻す" hidden><svg><use href="#i-back"/></svg></button></div>
+  <nav>
+    <button id="bShelf" class="pill">売り場</button>
+    <button id="bSearch" class="round" aria-label="検索"><svg><use href="#i-search"/></svg></button>
+    <button id="bMark" class="round" aria-label="しおり"><svg><use href="#i-mark"/></svg></button>
+    <button id="bMenu" class="round" aria-label="メニュー"><svg><use href="#i-menu"/></svg></button>
+  </nav>
+</header>
+<button id="bClerk" class="pill clerk"><svg><use href="#i-chat"/></svg>店員に相談</button>
+
+<aside id="detail" hidden aria-live="polite"></aside>
+<dialog id="dlg"><div class="dlg-in"><header><h2 id="dTitle"></h2><button id="dClose" class="round" aria-label="閉じる"><svg><use href="#i-x"/></svg></button></header><div id="dBody"></div></div></dialog>
+<div id="toast" role="status"></div>
+<div id="veil"><div class="mark"><span>書</span><span>林</span></div><p id="veilText">開店の準備をしています</p><button id="skip" class="btn" hidden>映像をとばして入る</button></div>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<g id="i-back"><path d="M15 5l-7 7 7 7"/></g><g id="i-x"><path d="M6 6l12 12M18 6L6 18"/></g>
+<g id="i-search"><circle cx="11" cy="11" r="6"/><path d="M16 16l4.5 4.5"/></g><g id="i-mark"><path d="M7 4h10v16l-5-4-5 4z"/></g>
+<g id="i-menu"><path d="M4 7h16M4 12h16M4 17h16"/></g><g id="i-chat"><path d="M4 5h16v11H10l-4 4v-4H4z"/></g>
+<g id="i-mic"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0013 0M12 18v3"/></g>
+<g id="i-play"><path d="M4 9.5v5h3.5L12 18V6L7.5 9.5zM15.5 9a4 4 0 010 6M18 6.500a8 8 0 010 11"/></g><g id="i-stop"><rect x="7" y="7" width="10" height="10" rx="1"/></g>
+<g id="i-share"><path d="M12 15V4M8 7.500L12 3.500l4 4M5 12v8h14v-8"/></g><g id="i-eye"><path d="M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12z"/><circle cx="12" cy="12" r="2.800"/></g>
+<g id="i-eyeoff"><path d="M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12zM4 20L20 4"/></g><g id="i-lock"><rect x="5.500" y="11" width="13" height="9" rx="1.500"/><path d="M8.500 11V8a3.500 3.500 0 017 0v3"/></g>
+<g id="i-cam"><path d="M4 7.500h4L9.500 5h5L16 7.500h4V19H4z"/><circle cx="12" cy="13" r="3.500"/></g>
+</defs></svg>
+<script src="config.js"></script>
+<script type="module" src="app.js"></script>
+<noscript>書林を開くには、JavaScriptを有効にしてください。</noscript>
+</body>
+</html>
