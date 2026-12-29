@@ -1,5 +1,5 @@
 /**
- * 3Dバーチャル書店「書林」 バックエンド  v1.3.0
+ * 3Dバーチャル書店「書林」 バックエンド  v1.4.0
  * Google Apps Script ウェブアプリ + スプレッドシート + Google Drive + Gemini API
  *
  * ■ 最初に一度だけ: 関数「setup」を実行（シートとフォルダを自動作成します）
@@ -19,12 +19,14 @@
  *   ALLOWED_MODELS     使用を許すモデル名（カンマ区切り）
  *   TTS_MODELS         読み上げモデル（カンマ区切り・左が優先）
  *   TTS_VOICE          読み上げの声（既定 Kore）
- *   MAX_SHELVES        会員の本棚の数（既定 100）
+ *   MAX_SHELVES        貸し棚の数（既定 100）
+ *   EXTRA_HOLIDAYS     祝日と同じ扱いにする日（例 2026-12-30,2026-12-31）
+ *   NOTIFY_ADMIN       off で、申請が届いたときの管理者へのメールを止める
  *   ITEMS_PER_MEMBER   会員1人が登録できる数（既定 60）
  *   AI_DAILY_LIMIT     会員1人が1日に使えるAIの回数（既定 40）
  */
 
-const APP_VERSION = 'v1.3.0';
+const APP_VERSION = 'v1.4.0';
 const CONSENT_VERSION = '2026-12-29';
 const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/interactions';
 
@@ -42,13 +44,16 @@ const HASH_ROUNDS = 400;
 const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
 const MAX_ASSET_BYTES = 20 * 1024 * 1024;
 
-const SCHEMA = '2'; // シートの列を増やしたら上げる（次のアクセスで自動的に足される）
+const SCHEMA = '3'; // シートの列を増やしたら上げる（次のアクセスで自動的に足される）
 const SHEETS = {
   Users: ['user_id', 'member_code', 'email', 'nickname', 'salt', 'pass_hash', 'temp_salt', 'temp_hash', 'temp_expires',
     'status', 'fail_count', 'locked_until', 'consent_version', 'consent_at', 'ai_date', 'ai_count', 'created_at', 'last_login'],
   Items: ['item_id', 'type', 'shelf', 'title', 'author', 'publisher', 'summary', 'comment', 'link_url', 'event_date',
     'event_time', 'place', 'color', 'cover_file_id', 'visibility', 'owner_id', 'created_at', 'updated_at', 'deleted', 'face'],
-  Shelves: ['shelf_no', 'user_id', 'name', 'intro', 'color', 'created_at', 'updated_at'],
+  Shelves: ['shelf_no', 'user_id', 'name', 'intro', 'color', 'created_at', 'updated_at',
+    'start_date', 'end_date', 'days', 'holiday', 'time_from', 'time_to', 'hide_books', 'paused'],
+  Requests: ['request_id', 'kind', 'user_id', 'shelf_no', 'name', 'intro', 'color', 'start_date', 'end_date', 'days', 'holiday',
+    'time_from', 'time_to', 'hide_books', 'message', 'status', 'admin_note', 'created_at', 'decided_at'],
   Shares: ['item_id', 'user_id', 'created_at'],
   Bookmarks: ['user_id', 'item_id', 'created_at'],
   Sessions: ['token_hash', 'user_id', 'must_change', 'expires_at', 'created_at']
@@ -165,6 +170,8 @@ const ACTIONS = {
   'items.save':      { role: 'member', run: saveItem_ },
   'items.remove':    { role: 'member', run: removeItem_ },
   'items.visibility': { role: 'member', run: setVisibility_ },
+  'shelf.apply':     { role: 'member', run: applyShelf_ },
+  'shelf.cancel':    { role: 'member', run: cancelApply_ },
   'shelf.save':      { role: 'member', run: saveShelf_ },
   'shelf.release':   { role: 'member', run: releaseShelf_ },
   'people.list':     { role: 'member', run: listPeople_ },
@@ -179,6 +186,9 @@ const ACTIONS = {
   'admin.issueTemp': { role: 'admin', run: adminIssueTemp_ },
   'admin.addUser':   { role: 'admin', run: adminAddUser_ },
   'admin.status':    { role: 'admin', run: adminStatus_ },
+  'admin.rentals':   { role: 'admin', run: adminRentals_ },
+  'admin.decide':    { role: 'admin', run: adminDecide_ },
+  'admin.shelfSet':  { role: 'admin', run: adminShelfSet_ },
   'admin.releaseShelf': { role: 'admin', run: adminReleaseShelf_ },
   'admin.items':     { role: 'admin', run: adminItems_ },
   'admin.unpublish': { role: 'admin', run: adminUnpublish_ }
@@ -389,25 +399,40 @@ function canView_(it, u, mineShared) {
 function listItems_(q, u) {
   const shares = u ? rows_('Shares') : [];
   const mineShared = sharedTo_(u, shares);
-  const names = {}, shelfNo = {}, seen = {};
+  const names = {}, state = {}, byUser = {}, could = {};
   rows_('Users').forEach(function (x) { names[x.user_id] = x; });
-  const shelves = rows_('Shelves');
-  shelves.forEach(function (x) { shelfNo[x.user_id] = Number(x.shelf_no); });
+  const shelves = rows_('Shelves'), t = clock_();
+  shelves.forEach(function (x) { byUser[x.user_id] = x; state[x.user_id] = shelfState_(x, t); });
   const active = function (id) { return !!names[id] && names[id].status === 'active'; };
-  const items = rows_('Items').filter(function (it) { return active(it.owner_id) && canView_(it, u, mineShared); })
-    .map(function (it) {
-      if (it.type !== 'event') seen[it.owner_id] = true;
-      return Object.assign(itemOut_(it, u, shares, names), { shelfNo: shelfNo[it.owner_id] || 0 });
-    });
-  return {
-    items: items, maxShelves: maxShelves_(), itemLimit: itemLimit_(),
+  const items = [];
+  rows_('Items').forEach(function (it) {
+    if (!active(it.owner_id) || !canView_(it, u, mineShared)) return;
+    if (it.type !== 'event') could[it.owner_id] = true;
+    const mine = !!u && it.owner_id === u.user_id, x = byUser[it.owner_id];
+    if (!mine && blocked_(it, x, state[it.owner_id])) return;
+    items.push(Object.assign(itemOut_(it, u, shares, names), { shelfNo: x && (mine || state[it.owner_id] === 'on') ? Number(x.shelf_no) : 0 }));
+  });
+  const out = {
+    items: items, maxShelves: maxShelves_(), itemLimit: itemLimit_(), rental: true,
     // 棚の名前と持ち主は、その棚の本を1冊でも見られる人にだけ返す。ほかは「使用中」とだけ伝える
     shelves: shelves.map(function (x) {
-      const mine = !!u && x.user_id === u.user_id;
-      if (!mine && !(active(x.user_id) && seen[x.user_id])) return { no: Number(x.shelf_no) };
-      return { no: Number(x.shelf_no), name: x.name, intro: x.intro, color: x.color, owner: names[x.user_id] ? names[x.user_id].nickname : '', mine: mine, open: true };
+      const mine = !!u && x.user_id === u.user_id, st = state[x.user_id];
+      if (!mine && (!active(x.user_id) || !could[x.user_id] || st === 'ended' || st === 'paused')) return { no: Number(x.shelf_no) };
+      const o = {
+        no: Number(x.shelf_no), name: x.name, intro: x.intro, color: x.color, owner: names[x.user_id] ? names[x.user_id].nickname : '',
+        mine: mine, open: true, state: st, closed: st !== 'on', timed: timed_(x), when: scheduleText_(x)
+      };
+      if (st !== 'on') o.next = nextOpen_(x, t);
+      if (mine) o.sched = schedOut_(x);
+      return o;
     })
   };
+  if (u) {
+    const all = rows_('Requests'), last = all.filter(function (x) { return x.user_id === u.user_id && x.status !== 'cancelled'; }).pop();
+    if (last && (last.status === 'pending' || last.status === 'rejected')) out.myRequest = requestOut_(last);
+    if (isAdmin_(u)) out.pending = all.filter(function (x) { return x.status === 'pending'; }).length;
+  }
+  return out;
 }
 
 function itemOut_(it, u, shares, names) {
@@ -427,7 +452,7 @@ function itemOut_(it, u, shares, names) {
   return out;
 }
 
-/* ---- 会員の本棚（1人1台） ---- */
+/* ---- 貸し棚（1人1台・承認制） ---- */
 
 function maxShelves_() { return Math.min(300, Math.max(1, Number(prop_('MAX_SHELVES')) || 100)); }
 function itemLimit_() { return Math.max(1, Number(prop_('ITEMS_PER_MEMBER')) || 60); }
@@ -441,18 +466,146 @@ function freeShelfNo_(all, wish) {
   return 0;
 }
 
+/** 日本時間のいま */
+function clock_() { const n = now_(); return { date: n.slice(0, 10), time: n.slice(11, 16) }; }
+function addDays_(d, n) { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); }
+function weekday_(d) { return new Date(d + 'T00:00:00Z').getUTCDay(); }
+
+/** 国民の祝日（振替休日・国民の休日を含む）。法律が変わったときは EXTRA_HOLIDAYS で補う */
+const holidayCache_ = {};
+function holidays_(y) {
+  if (holidayCache_[y]) return holidayCache_[y];
+  const p2 = function (n) { return ('0' + n).slice(-2); }, key = function (m, d) { return y + '-' + p2(m) + '-' + p2(d); };
+  const monday = function (m, nth) { const w = weekday_(key(m, 1)); return key(m, 1 + (8 - w) % 7 + (nth - 1) * 7); };
+  const leap = Math.floor((y - 1980) / 4), h = {};
+  [key(1, 1), monday(1, 2), key(2, 11), key(2, 23), key(3, Math.floor(20.8431 + 0.242194 * (y - 1980) - leap)), key(4, 29), key(5, 3), key(5, 4), key(5, 5),
+    monday(7, 3), key(8, 11), monday(9, 3), key(9, Math.floor(23.2488 + 0.242194 * (y - 1980) - leap)), monday(10, 2), key(11, 3), key(11, 23)]
+    .forEach(function (d) { h[d] = 1; });
+  const base = Object.keys(h).sort();
+  base.forEach(function (d) { if (weekday_(d) === 0) { let n = addDays_(d, 1); while (h[n]) n = addDays_(n, 1); h[n] = 1; } }); // 振替休日
+  base.forEach(function (d) { const mid = addDays_(d, 1); if (!h[mid] && h[addDays_(d, 2)] && weekday_(mid) !== 0) h[mid] = 1; }); // 国民の休日
+  prop_('EXTRA_HOLIDAYS').split(/[,\s]+/).forEach(function (d) { if (d.slice(0, 4) === String(y)) h[d] = 1; });
+  return (holidayCache_[y] = h);
+}
+function isHoliday_(d) { return !!holidays_(Number(d.slice(0, 4)))[d]; }
+
+function dayOk_(x, d) {
+  if ((x.start_date && d < x.start_date) || (x.end_date && d > x.end_date)) return false;
+  if (isHoliday_(d) && x.holiday === 'show') return true;
+  if (isHoliday_(d) && x.holiday === 'hide') return false;
+  return !x.days || x.days.split(',').indexOf(String(weekday_(d))) >= 0;
+}
+
+/** on 表示中 / off 時間外 / soon 開始前 / ended 期限切れ / paused 停止中 */
+function shelfState_(x, t) {
+  if (x.paused === '1') return 'paused';
+  const a = x.time_from, b = x.time_to, allDay = !a || !b || a === b;
+  const over = !allDay && a > b; // 22:00〜2:00 のような、日をまたぐ時間帯
+  if (over && t.time < b && dayOk_(x, addDays_(t.date, -1))) return 'on';
+  if (x.end_date && t.date > x.end_date) return 'ended';
+  if (x.start_date && t.date < x.start_date) return 'soon';
+  if (dayOk_(x, t.date) && (allDay || (over ? t.time >= a : t.time >= a && t.time < b))) return 'on';
+  return 'off';
+}
+
+function blocked_(it, x, st) { return !!x && it.type !== 'event' && st !== 'on' && (x.hide_books === '1' || st === 'paused'); }
+function timed_(x) { return !!(x.start_date || x.end_date || x.days || x.time_from || (x.holiday && x.holiday !== 'same')); }
+
+function nextOpen_(x, t) {
+  if (x.paused === '1') return '';
+  for (let i = 0; i < 400; i++) {
+    const d = addDays_(t.date, i);
+    if (x.end_date && d > x.end_date) return '';
+    if (dayOk_(x, d) && (i || !x.time_from || t.time < x.time_from)) return dateJa_(d) + (x.time_from ? ' ' + x.time_from : '') + ' から';
+  }
+  return '';
+}
+
+function dateJa_(d) { return Number(d.slice(5, 7)) + '月' + Number(d.slice(8)) + '日（' + '日月火水木金土'[weekday_(d)] + '）'; }
+function scheduleText_(x) {
+  const h = x.holiday || 'same';
+  const day = x.days === '9' ? '祝日' : !x.days ? (h === 'hide' ? '祝日以外の毎日' : '毎日')
+    : x.days === '1,2,3,4,5' && h === 'hide' ? '平日' : x.days === '0,6' && h === 'show' ? '土日・祝日'
+      : x.days.split(',').map(function (n) { return '日月火水木金土'[n]; }).join('・') + '曜' + (h === 'show' ? '・祝日' : h === 'hide' ? '（祝日を除く）' : '');
+  return day + ' ' + (x.time_from ? x.time_from + '〜' + (x.time_from > x.time_to ? '翌' : '') + x.time_to : '終日');
+}
+
+function schedOut_(x) {
+  return { start: x.start_date, end: x.end_date, days: x.days, holiday: x.holiday || 'same', from: x.time_from, to: x.time_to, hide: x.hide_books === '1' };
+}
+
+/** 期間 */
+function readTerm_(q) {
+  const ok = function (d) { return /^\d{4}-\d{2}-\d{2}$/.test(d || '') && !isNaN(new Date(d + 'T00:00:00Z')) ? d : ''; };
+  const f = { start_date: ok(q.start), end_date: ok(q.end) };
+  if (f.start_date && f.end_date && f.end_date < f.start_date) fail_('INPUT', '終了日は、開始日より後の日にしてください。');
+  return f;
+}
+/** 曜日・祝日・時間帯 */
+function readHours_(q) {
+  const days = (Array.isArray(q.days) ? q.days : String(q.days || '').split(',').filter(String)).map(Number)
+    .filter(function (n, i, a) { return Number.isInteger(n) && n >= 0 && n <= 6 && a.indexOf(n) === i; }).sort();
+  const given = Array.isArray(q.days) ? q.days.length : !!q.days, holiday = ['same', 'show', 'hide'].indexOf(q.holiday) >= 0 ? q.holiday : 'same';
+  if (q.days !== undefined && Array.isArray(q.days) && !given && holiday !== 'show') fail_('INPUT', '表示する曜日を1つ以上選んでください。');
+  const tm = function (v) { return /^([01]\d|2[0-3]):[0-5]\d$/.test(v || '') ? v : ''; };
+  let a = tm(q.from), b = tm(q.to);
+  if (!!a !== !!b) fail_('INPUT', '時間帯は、開始と終了の両方を入れてください。');
+  if (a && a === b) { a = ''; b = ''; }
+  return { days: days.length === 7 ? '' : days.length ? days.join(',') : Array.isArray(q.days) ? '9' : '', holiday: holiday, time_from: a, time_to: b, hide_books: q.hide ? '1' : '' };
+}
+function readLook_(q, u) {
+  return { name: text_(q.name, 16) || text_(u.nickname, 12) + 'の本棚', intro: text_(q.intro, 200), color: /^#[0-9a-f]{6}$/i.test(q.color || '') ? q.color : '#2c2723' };
+}
+
+function requestOut_(x) {
+  return Object.assign({ id: x.request_id, kind: x.kind, no: Number(x.shelf_no) || 0, name: x.name, intro: x.intro, color: x.color, message: x.message,
+    status: x.status, note: x.admin_note, createdAt: x.created_at, when: scheduleText_(x) }, schedOut_(x));
+}
+
+/** 新しく借りる申請、または、場所・期間を変える申請。承認待ちは1人1件（出し直すと置き換わる） */
+function applyShelf_(q, u) {
+  throttle_('apply:' + u.user_id, 10, 21600, '申請の回数が多すぎます。時間を空けてお試しください。');
+  const wish = q.no ? Number(q.no) : 0;
+  const f = Object.assign(readLook_(q, u), readTerm_(q), readHours_(q), { message: text_(q.message, 400) });
+  if (f.end_date && f.end_date < clock_().date) fail_('INPUT', '終了日が過ぎています。今日以降の日にしてください。');
+  const id = withLock_(function () {
+    const all = rows_('Shelves'), mine = all.filter(function (x) { return x.user_id === u.user_id; })[0];
+    const others = all.filter(function (x) { return x.user_id !== u.user_id; });
+    if (!freeShelfNo_(others, wish)) fail_('SHELF', wish ? 'この場所は使用中です。ほかの場所をお選びください。' : '貸し棚はすべて使用中です。空きが出るまでお待ちください。');
+    const old = rows_('Requests').filter(function (x) { return x.user_id === u.user_id && x.status === 'pending'; })[0];
+    const row = Object.assign(f, { kind: mine ? 'change' : 'new', shelf_no: wish || '', created_at: now_() });
+    if (old) { update_('Requests', old, row); return old.request_id; }
+    const rid = 'r_' + random_(12);
+    append_('Requests', Object.assign(row, { request_id: rid, user_id: u.user_id, status: 'pending' }));
+    return rid;
+  });
+  if (isAdmin_(u)) return Object.assign(decide_({ id: id, approve: true }, false), { approved: true });
+  if (prop_('NOTIFY_ADMIN') !== 'off') {
+    try {
+      const url = prop_('APP_URL');
+      prop_('ADMIN_EMAILS').split(/[,\s]+/).filter(String).forEach(function (to) { // 管理者どうしにもアドレスが見えないよう、1通ずつ送る
+        mail_(to, '貸し棚の利用申請が届きました', u.nickname + ' さんから申請が届きました。\n\n棚の名前: ' + f.name + '\n場所: ' + (wish ? wish + '番' : 'おまかせ') + '\n表示: ' + scheduleText_(f) +
+          (f.message ? '\n\n' + f.message : '') + '\n\nメニューの「貸し棚の管理」で確認できます。' + (url ? '\n' + url : ''));
+      });
+    } catch (e) { console.warn('管理者への通知を送れません: ' + e.message); }
+  }
+  return { sent: true };
+}
+
+function cancelApply_(q, u) {
+  withLock_(function () {
+    rows_('Requests').filter(function (x) { return x.user_id === u.user_id && (x.status === 'pending' || x.status === 'rejected'); })
+      .forEach(function (x) { update_('Requests', x, { status: 'cancelled', decided_at: x.decided_at || now_() }); });
+  });
+}
+
+/** 借りている本人の変更。名前・紹介・色と、曜日・時間帯はすぐ変えられる。場所と期間は申請が必要 */
 function saveShelf_(q, u) {
-  const color = /^#[0-9a-f]{6}$/i.test(q.color || '') ? q.color : '#2c2723';
-  const f = { name: text_(q.name, 16) || text_(u.nickname, 12) + 'の本棚', intro: text_(q.intro, 200), color: color, updated_at: now_() };
   return withLock_(function () {
-    const all = rows_('Shelves');
-    const mine = all.filter(function (x) { return x.user_id === u.user_id; })[0];
-    if (mine) { update_('Shelves', mine, f); return { no: Number(mine.shelf_no) }; }
-    const wish = q.no ? Number(q.no) : 0;
-    const no = freeShelfNo_(all, wish);
-    if (!no) fail_('SHELF', wish ? 'この棚は、ひと足先に借りられました。ほかの棚をお選びください。' : '本棚はすべて使用中です。空きが出るまでお待ちください。');
-    append_('Shelves', Object.assign(f, { shelf_no: no, user_id: u.user_id, created_at: now_() }));
-    return { no: no };
+    const mine = find_('Shelves', 'user_id', u.user_id);
+    if (!mine) fail_('NEED_APPLY', '貸し棚を使うには、管理者への申請と承認が必要です。');
+    update_('Shelves', mine, Object.assign(readLook_(q, u), readHours_(q), { updated_at: now_() }));
+    return { no: Number(mine.shelf_no) };
   });
 }
 
@@ -489,12 +642,6 @@ function saveItem_(q, u) {
     if (count >= itemLimit_()) fail_('ITEM_LIMIT', '登録できるのは1人' + itemLimit_() + '件までです。使わないものを削除してからお試しください。');
     // 新規登録は、画面から何が送られてきても必ず「非公開」で始める
     append_('Items', Object.assign(f, { item_id: newId, visibility: 'private', owner_id: u.user_id, created_at: now_() }));
-    // 初めて本を登録した会員には、空いている棚を1台割り当てる
-    if (f.type === 'book') {
-      const all = rows_('Shelves');
-      const no = all.some(function (x) { return x.user_id === u.user_id; }) ? 0 : freeShelfNo_(all, 0);
-      if (no) append_('Shelves', { shelf_no: no, user_id: u.user_id, name: text_(u.nickname, 12) + 'の本棚', color: '#2c2723', created_at: now_(), updated_at: now_() });
-    }
     return newId;
   });
   if (old && old.cover_file_id && f.cover_file_id !== undefined && old.cover_file_id !== f.cover_file_id) trash_(old.cover_file_id);
@@ -609,10 +756,13 @@ function saveImage_(dataUrl, title) {
 
 function covers_(q, u) {
   const ids = (q.ids || []).slice(0, 6).map(String);
-  const mineShared = sharedTo_(u, u ? rows_('Shares') : []);
+  const mineShared = sharedTo_(u, u ? rows_('Shares') : []), byUser = {}, t = clock_();
+  rows_('Shelves').forEach(function (x) { byUser[x.user_id] = x; });
   const out = {};
   rows_('Items').forEach(function (it) {
     if (ids.indexOf(it.item_id) < 0 || !it.cover_file_id || !canView_(it, u, mineShared)) return;
+    const x = byUser[it.owner_id];
+    if (x && !(u && it.owner_id === u.user_id) && blocked_(it, x, shelfState_(x, t))) return; // 表示時間外
     try {
       const b = DriveApp.getFileById(it.cover_file_id).getBlob();
       out[it.item_id] = 'data:' + b.getContentType() + ';base64,' + Utilities.base64Encode(b.getBytes());
@@ -897,9 +1047,84 @@ function adminStatus_(q) {
   });
 }
 
+/** 貸し棚の一覧。本は冊数だけを返し、題名は返さない */
+function adminRentals_() {
+  const names = {}, count = {}, t = clock_();
+  rows_('Users').forEach(function (x) { names[x.user_id] = x; });
+  rows_('Items').forEach(function (it) { if (it.deleted !== '1' && it.type !== 'event') count[it.owner_id] = (count[it.owner_id] || 0) + 1; });
+  const who = function (id) { return names[id] ? { owner: names[id].nickname, code: names[id].member_code, stopped: names[id].status !== 'active' } : { owner: '（不明）', code: '' }; };
+  return {
+    max: maxShelves_(), today: t.date, now: t.time, holiday: isHoliday_(t.date),
+    shelves: rows_('Shelves').map(function (x) {
+      return Object.assign({ no: Number(x.shelf_no), name: x.name, intro: x.intro, color: x.color, state: shelfState_(x, t), when: scheduleText_(x), next: nextOpen_(x, t),
+        books: count[x.user_id] || 0, since: x.created_at, paused: x.paused === '1' }, who(x.user_id), schedOut_(x));
+    }).sort(function (a, b) { return a.no - b.no; }),
+    requests: rows_('Requests').filter(function (x) { return x.status === 'pending'; }).map(function (x) {
+      const cur = rows_('Shelves').filter(function (y) { return y.user_id === x.user_id; })[0];
+      return Object.assign(requestOut_(x), who(x.user_id), { current: cur ? Number(cur.shelf_no) : 0, books: count[x.user_id] || 0 });
+    })
+  };
+}
+
+function adminDecide_(q) { return decide_(q, true); }
+
+function decide_(q, tell) {
+  let note = text_(q.note, 300);
+  const done = withLock_(function () {
+    const x = find_('Requests', 'request_id', String(q.id));
+    if (!x || x.status !== 'pending') fail_('NOT_FOUND', 'この申請は、取り下げられたか処理済みです。');
+    const u = find_('Users', 'user_id', x.user_id);
+    if (!u || u.status !== 'active') fail_('STOPPED', '利用停止中の会員の申請は承認できません。');
+    if (!q.approve) { update_('Requests', x, { status: 'rejected', admin_note: note, decided_at: now_() }); return { u: u, x: x, no: 0 }; }
+    const s = q.terms ? Object.assign(readTerm_(q.terms), readHours_(q.terms)) : {
+      start_date: x.start_date, end_date: x.end_date, days: x.days, holiday: x.holiday, time_from: x.time_from, time_to: x.time_to, hide_books: x.hide_books
+    };
+    const all = rows_('Shelves'), mine = all.filter(function (y) { return y.user_id === x.user_id; })[0];
+    const others = all.filter(function (y) { return y.user_id !== x.user_id; });
+    const wish = q.no !== undefined ? Number(q.no) || 0 : Number(x.shelf_no) || (mine ? Number(mine.shelf_no) : 0);
+    const no = freeShelfNo_(others, wish);
+    if (!no) fail_('SHELF', wish ? wish + '番は使用中です。「条件を変えて承認」で、別の場所を選んでください。' : '空いている棚がありません。');
+    const row = Object.assign({ shelf_no: no, name: x.name, intro: x.intro, color: x.color, updated_at: now_(), paused: '' }, s);
+    if (mine) update_('Shelves', mine, row); else append_('Shelves', Object.assign(row, { user_id: x.user_id, created_at: now_() }));
+    update_('Requests', x, Object.assign({ status: 'approved', admin_note: note, decided_at: now_(), shelf_no: no }, s));
+    return { u: u, x: x, no: no };
+  });
+  let mailed = false;
+  if (tell) {
+    try {
+      const url = prop_('APP_URL'), x = done.x;
+      mail_(done.u.email, done.no ? '貸し棚の利用が承認されました' : '貸し棚の申請について', done.u.nickname + ' さま\n\n' +
+        (done.no ? '貸し棚「' + x.name + '」の利用が承認されました。\n\n場所: ' + done.no + '番\n期間: ' + (x.start_date ? dateJa_(x.start_date) : 'すぐ') + '〜' + (x.end_date ? dateJa_(x.end_date) : '期限なし') + '\n表示: ' + scheduleText_(x)
+          : '申し訳ありませんが、今回の貸し棚の申請は見送らせていただきました。') +
+        (note ? '\n\n管理者より:\n' + note : '') + (url ? '\n\n' + url : ''));
+      mailed = true;
+    } catch (e) { console.warn('結果のメールを送れません: ' + e.message); }
+  }
+  return { no: done.no, mailed: mailed };
+}
+
+/** 管理者による変更: 場所の移動、期間、曜日・時間帯、一時停止 */
+function adminShelfSet_(q) {
+  return withLock_(function () {
+    const x = find_('Shelves', 'shelf_no', String(Number(q.no)));
+    if (!x) fail_('NOT_FOUND', 'この棚は、いま使われていません。');
+    const patch = { updated_at: now_() };
+    if (q.terms) Object.assign(patch, readTerm_(q.terms), readHours_(q.terms));
+    if (q.paused !== undefined) patch.paused = q.paused ? '1' : '';
+    if (q.newNo && Number(q.newNo) !== Number(q.no)) {
+      const no = freeShelfNo_(rows_('Shelves'), Number(q.newNo));
+      if (!no) fail_('SHELF', q.newNo + '番は使用中です。空いている場所を選んでください。');
+      patch.shelf_no = String(no);
+    }
+    update_('Shelves', x, patch);
+    return { no: Number(x.shelf_no) };
+  });
+}
+
 function adminReleaseShelf_(q) {
-  const x = targetUser_(q.code);
-  withLock_(function () { removeRows_('Shelves', function (s) { return s.user_id === x.user_id; }); });
+  const id = q.no ? (find_('Shelves', 'shelf_no', String(Number(q.no))) || {}).user_id : targetUser_(q.code).user_id;
+  if (!id) fail_('NOT_FOUND', 'この棚は、いま使われていません。');
+  withLock_(function () { removeRows_('Shelves', function (s) { return s.user_id === id; }); });
 }
 
 /** 管理者が見られるのは「全体」「会員」に公開中のものだけ。非公開・指定会員のみのものは出さない */

@@ -1,7 +1,7 @@
-import { SAMPLE_BOOKS, SHELVES } from './js/books.js?v=1.3.0';
-import { api, online, hasToken, setToken, store, whenLost } from './js/api.js?v=1.3.0';
-import * as V from './js/voice.js?v=1.3.0';
-import { dress } from './js/draw.js?v=1.3.0';
+import { SAMPLE_BOOKS, SHELVES } from './js/books.js?v=1.4.0';
+import { api, online, hasToken, setToken, store, whenLost } from './js/api.js?v=1.4.0';
+import * as V from './js/voice.js?v=1.4.0';
+import { dress } from './js/draw.js?v=1.4.0';
 
 const C = window.SHORIN_CONFIG, $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -15,7 +15,7 @@ const COLORS = [['#2c2723', '墨'], ['#25463f', '深緑'], ['#24365e', '紺'], [
 /* ---------- 小さな道具 ---------- */
 let tt; function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 4200); }
 const dlg = $('#dlg'), body = $('#dBody');
-function open(title, html) { V.stopListening(); $('#dTitle').textContent = title; body.innerHTML = html; $('#dClose').hidden = locked(); body.scrollTop = 0; if (!dlg.open) dlg.showModal(); return body; }
+function open(title, html, wide) { dlg.classList.toggle('wide', !!wide); V.stopListening(); $('#dTitle').textContent = title; body.onclick = null; body.innerHTML = html; $('#dClose').hidden = locked(); body.scrollTop = 0; if (!dlg.open) dlg.showModal(); return body; }
 $('#dClose').onclick = () => dlg.close(); // 欄外を押して閉じるのは、入力欄のない画面だけ（入力中の内容が消えないように）
 let downOut = false; dlg.addEventListener('pointerdown', e => { downOut = e.target === dlg; });
 dlg.addEventListener('click', e => { if (e.target === dlg && downOut && !body.querySelector('form')) dlg.close(); });
@@ -62,22 +62,23 @@ async function flush() {
   const q = queue; queue = [];
   for (let i = 0; i < q.length; i += 6) { const part = q.slice(i, i + 6); try { const r = await api('items.covers', { ids: part.map(x => x.id) }); part.forEach(x => { const d = r.covers[x.id]; if (!d) return x.ok(null); const im = new Image(); im.onload = () => x.ok(im); im.onerror = () => x.ok(null); im.src = d; }); } catch (e) { part.forEach(x => x.ng(e)); } }
 }
-async function load() {
-  let items = []; if (online()) try { const d = await api('items.list'); items = d.items; S.ready = !!d.shelves; S.max = d.maxShelves || 100; S.shelves = new Map((d.shelves || []).map(x => [x.no, x])); } catch (e) { toast(e.message); }
+async function load(got) {
+  let items = []; if (online()) try { const d = got || await api('items.list'); items = d.items; S.ready = !!d.rental; S.req = d.myRequest || null; S.pending = d.pending || 0; S.sig = JSON.stringify(d); S.max = d.maxShelves || 100; S.shelves = new Map((d.shelves || []).map(x => [x.no, x])); } catch (e) { toast(e.message); }
   S.mine = items.filter(x => x.mine); S.books = [...items, ...(C.SHOW_SAMPLE_BOOKS ? SAMPLE_BOOKS : [])];
   stock();
 }
 /* ---------- 棚の見せ方（ジャンル / みんなの棚） ---------- */
 const GENRE = new Set(SHELVES.map(s => s.id).filter(i => i !== 'event'));
 const myShelf = () => [...S.shelves.values()].find(x => x.mine);
-const pages = () => Math.ceil(Math.min(S.max, Math.max(0, ...S.shelves.keys()) + 1) / PER); // 使われている棚＋空きが見えるところまで
+const pages = () => Math.ceil(S.max / PER); // 部屋の数
 const onShelf = n => S.books.filter(b => b.shelfNo === n && b.type !== 'event');
 const bayNo = () => { const m = S.shop && S.view === 'member' && /^bay(\d+)$/.exec(S.shop.node); return m ? S.page * PER + +m[1] + 1 : 0; };
-function stock() { S.page = Math.max(0, Math.min(S.page, pages() - 1)); if (S.shop) S.shop.setBooks(S.books, { mode: S.view, page: S.page, shelves: S.shelves, max: S.max, me: !!S.me }); where(); }
+function stock() { S.page = Math.max(0, Math.min(S.page, pages() - 1)); if (S.shop) S.shop.setBooks(S.books, { mode: S.view, page: S.page, shelves: S.shelves, max: S.max, me: !!S.me, wish: S.req && S.req.status === 'pending' && S.req.no }); where(); }
 function setView(v) { if (v === S.view) return; S.view = v; store.set('view', v); if (S.shop && !S.shop.hero && /^bay/.test(S.shop.node)) S.shop.goTo('entrance'); stock(); }
 function where() {
+  $('#bMenu').classList.toggle('dot', S.pending > 0);
   const mem = S.view === 'member'; document.querySelectorAll('#view [data-v]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === S.view)); $('#pager').hidden = !mem; if (!mem) return;
-  const n = bayNo(), x = S.shelves.get(n), p = pages(); $('#pName').textContent = n ? `${n}番　${x ? x.open ? x.name : '準備中' : '空き棚'}` : `${S.page * PER + 1}〜${Math.min(S.max, S.page * PER + PER)}番の棚`;
+  const n = bayNo(), x = S.shelves.get(n), p = pages(); $('#pName').textContent = n ? `${n}番　${x ? x.open ? x.name + (x.closed && !x.mine ? '（時間外）' : '') : '準備中' : '空き棚'}` : `第${S.page + 1}室（${S.page * PER + 1}〜${Math.min(S.max, S.page * PER + PER)}番）`;
   $('#pPrev').disabled = n ? n <= 1 : S.page <= 0; $('#pNext').disabled = n ? n >= Math.min(S.max, p * PER) : S.page >= p - 1;
 }
 async function goShelf(n) {
@@ -85,23 +86,125 @@ async function goShelf(n) {
   if (S.shop) await S.shop.goTo('bay' + (n - 1) % PER); else shelfInfo(n); where();
 }
 function step(d) { const n = bayNo(); if (n) return goShelf(n + d); S.page += d; stock(); }
+const STATE = { on: '表示中', off: '時間外', soon: '開始前', ended: '期限切れ', paused: '停止中' };
+const spot = n => { const i = (n - 1) % PER; return `第${Math.floor((n - 1) / PER) + 1}室 ${n}番（${['奥の壁・左', '奥の壁・中', '奥の壁・右', '右の壁・奥から1台目', '右の壁・奥から2台目', '右の壁・奥から3台目', '右の壁・奥から4台目', '右の壁・奥から5台目', '中央の表・左', '中央の表・右', '中央の裏・左', '中央の裏・右'][i]}）`; };
+const term = x => (x.start || x.end) ? `${x.start ? dateText(x.start) : 'すぐ'} 〜 ${x.end ? dateText(x.end) : '期限なし'}` : '期限なし';
 function shelfInfo(n) {
-  const x = S.shelves.get(n); if (!x) return claim(n); if (!x.open) return toast('この棚は準備中です。'); const l = onShelf(n);
-  const el = open(x.name, `<p style="margin-bottom:10px"><span class="tag">${n}番の棚</span>　${esc(x.owner)} さん</p>${x.intro ? `<p class="word" style="margin:0 0 14px">${esc(x.intro)}</p>` : ''}${x.mine ? '<div class="row" style="margin:0 0 14px"><button class="btn main sm" data-act="addBook">本を置く</button><button class="btn sm" data-act="shelfEdit">棚の名前・紹介</button><button class="btn sm" data-act="mine">公開管理</button></div>' : ''}
-  <div class="list">${l.map(row).join('') || '<p>まだ本がありません。</p>'}</div><div class="row"><button class="btn sm" id="ss">${ico('share')}この棚を共有</button></div>`);
-  $('#ss').onclick = () => { const pub = l.filter(b => !b.mine || b.visibility === 'public').length; shareSheet({ title: x.name, text: `「${x.name}」${x.owner}さんの本棚です　書林`, url: base() + '?shelf=' + n, warn: x.mine && !pub ? '全体に公開した本がまだありません。相手には、その人に見せる設定の本だけが見えます。' : '', bad: x.mine && !l.some(b => b.visibility !== 'private') }); };
+  const x = S.shelves.get(n); if (!x) return claim(n); if (!x.open) return toast('この棚は準備中です。'); const l = onShelf(n), rq = x.mine && S.req;
+  const el = open(x.name, `<p style="margin-bottom:10px"><span class="tag">${n}番の棚</span>　${esc(x.owner)} さん</p>${x.intro ? `<p class="word" style="margin:0 0 14px">${esc(x.intro)}</p>` : ''}
+  ${x.timed || x.closed ? `<div class="msg">${x.closed ? `<b>${x.mine ? 'いまは' + STATE[x.state] + 'のため、ほかの人には見えません。' : 'ただいま表示時間外です。'}</b><br>` : ''}表示：${esc(x.when)}${x.closed && x.next ? `<br>次は ${esc(x.next)}` : ''}</div>` : ''}
+  ${x.mine ? `<p class="note" style="margin:0 0 10px">場所：${spot(n)}<br>期間：${term(x.sched)}</p>${rq && rq.status === 'pending' ? `<div class="msg">場所・期間の変更を申請中です（${rq.no ? rq.no + '番' : 'いまの場所'}、${term(rq)}）。</div>` : rq ? `<div class="msg err">変更の申請は見送られました。${esc(rq.note)}</div>` : ''}
+  <div class="row" style="margin:0 0 14px"><button class="btn main sm" data-act="addBook">本を置く</button><button class="btn sm" data-act="shelfEdit">名前・表示時間</button><button class="btn sm" data-act="applyChange">場所・期間の変更を申請</button><button class="btn sm" data-act="mine">公開管理</button></div>` : ''}
+  <div class="list">${l.map(row).join('') || (x.closed && !x.mine ? '' : '<p>まだ本がありません。</p>')}</div><div class="row"><button class="btn sm" id="ss">${ico('share')}この棚を共有</button></div>`);
+  $('#ss').onclick = () => { const pub = l.filter(b => !b.mine || b.visibility === 'public').length; shareSheet({ title: x.name, text: `「${x.name}」${x.owner}さんの本棚です　書林`, url: base() + '?shelf=' + n, warn: x.closed ? `いまは表示時間外です。${x.next ? '次は ' + x.next + ' です。' : ''}` : x.mine && !pub ? '全体に公開した本がまだありません。相手には、その人に見せる設定の本だけが見えます。' : '', bad: x.mine && !l.some(b => b.visibility !== 'private') }); };
 }
+
+/* ---- 表示する時間の入力欄 ---- */
+const WD = ['日', '月', '火', '水', '木', '金', '土'];
+function schedForm(v = {}, withTerm = true) {
+  const d = v.days || '', h = v.holiday || 'same', pre = !d && h === 'same' ? 'all' : d === '1,2,3,4,5' && h === 'hide' ? 'week' : d === '0,6' && h === 'show' ? 'off' : 'pick', on = d === '9' ? [] : d ? d.split(',') : WD.map((_, i) => String(i));
+  return `${withTerm ? `<h3>期間</h3><div class="two"><label class="f"><span>開始日</span><input type="date" name="start" value="${esc(v.start)}"></label><label class="f"><span>終了日<em>空欄なら期限なし</em></span><input type="date" name="end" value="${esc(v.end)}"></label></div>` : ''}
+  <h3>表示する日</h3><div class="seg">${[['all', '毎日'], ['week', '平日だけ'], ['off', '土日・祝日だけ'], ['pick', '曜日を選ぶ']].map(([k, t]) => `<label><input type="radio" name="pre" value="${k}" ${pre === k ? 'checked' : ''}><span>${t}</span></label>`).join('')}</div>
+  <div data-pick><div class="seg days">${WD.map((t, i) => `<label><input type="checkbox" name="wd" value="${i}" ${on.includes(String(i)) ? 'checked' : ''}><span>${t}</span></label>`).join('')}</div><label class="f"><span>祝日の扱い</span><select name="holiday">${[['same', '曜日どおり'], ['show', '祝日は、いつも表示する'], ['hide', '祝日は表示しない']].map(([k, t]) => `<option value="${k}" ${h === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div>
+  <h3>表示する時間帯</h3><div class="seg"><label><input type="radio" name="allday" value="1" ${v.from ? '' : 'checked'}><span>終日</span></label><label><input type="radio" name="allday" value="0" ${v.from ? 'checked' : ''}><span>時間を決める</span></label></div>
+  <div class="two" data-time><label class="f"><span>開始</span><input type="time" name="from" value="${esc(v.from || '10:00')}"></label><label class="f"><span>終了</span><input type="time" name="to" value="${esc(v.to || '18:00')}"></label></div><p class="note" data-time style="margin:-6px 0 12px">22:00〜02:00 のように、日をまたぐこともできます。時刻は日本時間です。</p>
+  <label class="ck"><input type="checkbox" name="hide" ${v.hide === false ? '' : 'checked'}><span><b>時間外は、ジャンルの棚でも本を隠す</b><small>外すと、貸し棚は閉じても、公開中の本はジャンルの棚に並び続けます。</small></span></label>`;
+}
+function bindSched(f) { const u = () => { f.querySelector('[data-pick]').hidden = f.pre.value !== 'pick'; f.querySelectorAll('[data-time]').forEach(x => { x.hidden = f.allday.value === '1'; }); }; f.addEventListener('change', u); u(); }
+function readSched(f) {
+  const p = f.pre.value, all = f.allday.value === '1'; return { start: f.start ? f.start.value : undefined, end: f.end ? f.end.value : undefined, from: all ? '' : f.from.value, to: all ? '' : f.to.value, hide: f.hide.checked,
+    days: p === 'all' ? [0, 1, 2, 3, 4, 5, 6] : p === 'week' ? [1, 2, 3, 4, 5] : p === 'off' ? [0, 6] : [...f.querySelectorAll('[name=wd]:checked')].map(x => +x.value), holiday: p === 'all' ? 'same' : p === 'week' ? 'hide' : p === 'off' ? 'show' : f.holiday.value };
+}
+
+/* ---- 見取り図 ---- */
+const CELL = [[1, 1], [2, 1], [3, 1], [5, 1], [5, 2], [5, 3], [5, 4], [5, 5], [2, 4], [3, 4], [2, 3], [3, 3]]; // 列・行
+function plan(room, max, cell) { // cell(n) → { cls, sub, title, off }
+  return `<div class="plan"><i class="win">窓</i><i class="door">入口</i>${CELL.map(([c, w], i) => { const n = room * PER + i + 1; if (n > max) return ''; const k = cell(n); return `<button type="button" data-no="${n}" class="${k.cls || ''}" style="grid-area:${w}/${c}" ${k.off ? 'disabled' : ''} title="${esc(k.title || '')}" aria-label="${esc(`${n}番 ${k.title || ''}`)}"><b>${n}</b>${k.sub ? `<small>${k.sub}</small>` : ''}</button>`; }).join('')}</div>`;
+}
+/** 場所えらび。used: 使用中の番号, own: 自分の番号 */
+function picker(box, { used, own = 0, value = 0, any = true, max = S.max }) {
+  let v = value, room = Math.floor(((v || own || 1) - 1) / PER); const rooms = Math.ceil(max / PER);
+  const draw = () => {
+    box.innerHTML = `<div class="pk"><button type="button" class="btn sm" data-r="-1" ${room ? '' : 'disabled'} aria-label="前の部屋">＜</button><b>第${room + 1}室（全${rooms}室）</b><button type="button" class="btn sm" data-r="1" ${room < rooms - 1 ? '' : 'disabled'} aria-label="次の部屋">＞</button></div>${plan(room, max, n => { const o = used.has(n) && n !== own; return { off: o, cls: (o ? 'used' : 'free') + (n === v ? ' sel' : ''), sub: n === v ? '選択中' : o ? '使用中' : n === own ? 'いまの棚' : '空き', title: o ? '使用中' : '空き' }; })}
+    <p class="note">${v ? `<b>${spot(v)}</b> を選んでいます。` : any ? '場所はおまかせです。見取り図の番号を押すと指定できます。' : ''}${any && v ? ' <button type="button" class="lk" data-any>おまかせにする</button>' : ''}</p>`;
+  };
+  box.onclick = e => { const a = e.target.closest('[data-r]'), n = e.target.closest('[data-no]'); if (a) room += +a.dataset.r; else if (n) v = +n.dataset.no; else if (e.target.closest('[data-any]')) v = 0; else return; draw(); };
+  draw(); return { get value() { return v; } };
+}
+
+const look = (v, n) => `<label class="f"><span>棚の名前</span><input name="name" maxlength="16" required value="${esc(v.name || S.me.nickname + 'の本棚')}"></label>
+  <label class="f"><span>紹介</span>${mic(`<textarea name="intro" id="si" maxlength="200" style="min-height:80px" placeholder="例：旅と猫の本を集めています">${esc(v.intro)}</textarea>`, 'si')}</label><div class="f"><span>看板の色</span><div class="sws">${COLORS.map(([k, t]) => `<label title="${t}"><input type="radio" name="color" value="${k}" aria-label="${t}" ${k === (v.color || COLORS[0][0]) ? 'checked' : ''}><i style="background:${k}"></i></label>`).join('')}</div></div>`;
+const readLook = f => ({ name: f.name.value, intro: f.intro.value, color: f.color.value });
+
+/** 空き棚を押したとき・メニューから。申請がまだなら申請、申請中ならその内容 */
 function claim(n = 0) {
-  if (!S.me) return online() ? login('in', '本棚を借りるにはログインしてください。') : toast('本棚は、GASを設定すると使えます（いまは見本モードです）。'); if (!S.ready) return toast('会員の本棚は、GASを v1.2.0 に更新すると使えます。');
-  const my = myShelf(); if (my && n && n !== my.no) { toast(`本棚は1人1台です。${esc(S.me.nickname)}さんの棚は${my.no}番です。`); return; }
-  const c = my ? my.color : COLORS[0][0], el = open(my ? '棚の名前・紹介' : '本棚を借りる', `<div class="msg">${my ? '' : n ? `${n}番の棚を借ります。` : '空いている棚を1台借ります。'}</div><form><label class="f"><span>棚の名前</span><input name="name" maxlength="16" required value="${esc(my ? my.name : S.me.nickname + 'の本棚')}"></label>
-  <label class="f"><span>紹介</span>${mic(`<textarea name="intro" id="si" maxlength="200" placeholder="例：旅と猫の本を集めています">${esc(my ? my.intro : '')}</textarea>`, 'si')}</label><div class="f"><span>看板の色</span><div class="sws">${COLORS.map(([k, t]) => `<label title="${t}"><input type="radio" name="color" value="${k}" aria-label="${t}" ${k === c ? 'checked' : ''}><i style="background:${k}"></i></label>`).join('')}</div></div>
-  <button class="btn main" style="width:100%">${my ? '保存する' : 'この棚を借りる'}</button></form><p class="note">棚の名前と紹介は、棚の本を見られる人にだけ表示されます。</p>${my ? '<div class="row"><button class="btn sm" id="rel">棚を返す</button></div>' : ''}`), f = el.querySelector('form');
-  f.onsubmit = e => { e.preventDefault(); busy(f.querySelector('.main'), '保存中…', async () => { const q = await api('shelf.save', { no: n || undefined, name: f.name.value, intro: f.intro.value, color: f.color.value }).catch(async x => { if (x.code === 'SHELF') await load(); throw x; }); await load(); dlg.close(); toast(my ? '棚を保存しました' : `${q.no}番の棚を借りました。本を置いてみましょう。`); goShelf(q.no); }); };
-  const rel = $('#rel'); if (rel) rel.onclick = () => { if (!rel.dataset.ok) { rel.dataset.ok = 1; rel.textContent = '本当に返す（本の登録は残ります）'; rel.classList.add('main'); return; } busy(rel, '処理中…', async () => { await api('shelf.release'); await load(); dlg.close(); toast('棚を返しました。本はジャンルの棚に残っています。'); }); };
+  if (!S.me) return online() ? login('in', '貸し棚の申請には、ログインが必要です。') : toast('貸し棚は、GASを設定すると使えます（いまは見本モードです）。'); if (!S.ready) return toast('貸し棚の申請は、GASを v1.4.0 に更新すると使えます。');
+  const my = myShelf(); if (my) { if (n && n !== my.no) return apply(n); return shelfEdit(); }
+  if (S.req && S.req.status === 'pending' && !n) return requestInfo(); apply(n);
 }
-$('#view').onclick = e => { const b = e.target.closest('[data-v]'); if (!b || b.dataset.v === S.view) return; if (b.dataset.v === 'member' && online() && !S.ready) return toast('みんなの棚は、GASを v1.2.0 に更新すると使えます。'); setView(b.dataset.v); if (S.view === 'member') toast('棚1台が会員1人分です。看板を押すと近づきます。'); };
-$('#pPrev').onclick = () => step(-1); $('#pNext').onclick = () => step(1); $('#pName').onclick = () => { const n = bayNo(); n ? shelfInfo(n) : shelves(); };
+function requestInfo() {
+  const q = S.req; if (!q) return claim(); const wait = q.status === 'pending';
+  const el = open('貸し棚の申請', `<div class="msg ${wait ? '' : 'err'}">${wait ? '管理者の承認を待っています。結果はメールでお知らせします。' : '今回の申請は見送られました。' + esc(q.note)}</div><p style="font:700 19px var(--serif)">${esc(q.name)}</p><dl class="facts" style="margin-top:8px"><dt>場所</dt><dd>${q.no ? spot(q.no) : 'おまかせ'}</dd><dt>期間</dt><dd>${term(q)}</dd><dt>表示</dt><dd>${esc(q.when)}</dd>${q.message ? `<dt>連絡</dt><dd>${esc(q.message)}</dd>` : ''}</dl>
+  <div class="row"><button class="btn main sm" id="re">${wait ? '内容を直す' : 'もう一度申請する'}</button><button class="btn sm" id="cx">${wait ? '申請を取り下げる' : 'この表示を消す'}</button></div>`);
+  $('#re').onclick = () => apply(q.no, q); $('#cx').onclick = e => busy(e.currentTarget, '処理中…', async () => { await api('shelf.cancel'); await load(); dlg.close(); toast(wait ? '申請を取り下げました' : '消しました'); });
+}
+function apply(n = 0, v) {
+  const my = myShelf(); v = v || S.req || (my ? { ...my.sched, name: my.name, intro: my.intro, color: my.color } : {});
+  const el = open(my ? '場所・期間の変更を申請' : '貸し棚の利用申請', `<div class="msg">${my ? '管理者が承認すると切り替わります。それまでは、いまの棚をそのまま使えます。' : '管理者が承認すると使えるようになります。結果はメールでお知らせします。'}</div><form><h3>場所</h3><div id="pkb"></div>${my ? '' : '<h3>棚について</h3>'}<div ${my ? 'hidden' : ''}>${look(v)}</div>${schedForm(v)}
+  <h3>管理者への連絡</h3><label class="f">${mic(`<textarea name="message" id="sm" maxlength="400" style="min-height:80px" placeholder="使いみちや希望があれば" aria-label="管理者への連絡">${esc(v.message)}</textarea>`, 'sm')}</label><button class="btn main" style="width:100%">申請する</button></form>`), f = el.querySelector('form'), used = new Set(S.shelves.keys());
+  let w = n || (my ? my.no : v.no || 0); if (used.has(w) && !(my && my.no === w)) w = my ? my.no : 0; const pk = picker($('#pkb'), { used, own: my ? my.no : 0, value: w, any: !my }); bindSched(f);
+  f.onsubmit = e => { e.preventDefault(); busy(f.querySelector('.main'), '送信中…', async () => { let r; try { r = await api('shelf.apply', { no: pk.value || undefined, ...readLook(f), ...readSched(f), message: f.message.value }); } catch (x) { if (x.code === 'SHELF') await load(); throw x; } await load(); dlg.close(); if (r.approved) { toast(`${r.no}番の棚を使えるようにしました（管理者のため承認は不要です）`); goShelf(r.no); } else toast('申請しました。承認されるとメールが届きます。'); }); };
+}
+function shelfEdit() {
+  const my = myShelf(); if (!my) return claim(); const el = open('名前・表示時間', `<div class="msg"></div><form>${look(my)}${schedForm(my.sched, false)}<button class="btn main" style="width:100%;margin-top:8px">保存する</button></form><p class="note">場所：${spot(my.no)}　期間：${term(my.sched)}</p><div class="row"><button class="btn sm" data-act="applyChange">場所・期間の変更を申請</button><button class="btn sm" id="rel">棚を返す</button></div>`), f = el.querySelector('form'); bindSched(f);
+  f.onsubmit = e => { e.preventDefault(); busy(f.querySelector('.main'), '保存中…', async () => { await api('shelf.save', { ...readLook(f), ...readSched(f) }); await load(); toast('保存しました'); shelfInfo(my.no); }); };
+  const rel = $('#rel'); rel.onclick = () => { if (!rel.dataset.ok) { rel.dataset.ok = 1; rel.textContent = '本当に返す（本はジャンルの棚に残ります）'; rel.classList.add('main'); return; } busy(rel, '処理中…', async () => { await api('shelf.release'); await load(); dlg.close(); toast('棚を返しました。もう一度使うには申請が必要です。'); }); };
+}
+
+/* ---- お客さま用: 部屋ごとの一覧 ---- */
+function enterRoom(i) { S.page = i; S.view = 'member'; store.set('view', 'member'); stock(); if (S.shop) S.shop.goTo('entrance'); setTimeout(where); }
+function roomList(room = S.page) {
+  if (online() && !S.ready) return toast('みんなの棚は、GASを v1.4.0 に更新すると使えます。');
+  const nos = i => Array.from({ length: Math.min(PER, S.max - i * PER) }, (_, k) => i * PER + k + 1), opens = i => nos(i).filter(n => (S.shelves.get(n) || {}).open).length, my = myShelf();
+  const kind = n => { const x = S.shelves.get(n); return !x ? ['free', '空き'] : !x.open ? ['paused', '準備中'] : x.closed ? [x.state === 'soon' ? 'soon' : 'off', STATE[x.state]] : ['on', '表示中']; };
+  const line = n => { const x = S.shelves.get(n), [k, t] = kind(n); return `<button class="li" data-shelf="${n}"><span class="no s-${k}">${n}</span><div><b>${x && x.open ? esc(x.name) : t}</b><small>${x && x.open ? `${esc(x.owner)} さん　${onShelf(n).length ? onShelf(n).length + '冊' : ''}${x.timed ? `　${esc(x.when)}` : ''}${x.closed && x.next ? `　次は ${esc(x.next)}` : ''}` : k === 'free' ? S.me ? my ? '空いています' : '棚の前で、利用を申請できます' : '会員になると利用を申請できます' : 'まだ公開されていません'}</small></div>${x && x.open ? `<span class="tag t-${k}">${x === my ? 'わたしの棚' : t}</span>` : ''}</button>`; };
+  const el = open('みんなの棚の一覧', `<label class="f"><span>棚の名前・持ち主・紹介でさがす（全室）</span><input id="rq" type="search" autocomplete="off"></label><div class="chips rm">${Array.from({ length: pages() }, (_, i) => `<button data-rm="${i}" aria-pressed="${i === room}">第${i + 1}室 <b>${opens(i)}</b></button>`).join('')}</div><div id="rb"></div>`, true), box = $('#rb');
+  const draw = () => {
+    const w = $('#rq').value.normalize('NFKC').split(/\s+/).map(fold).filter(Boolean); el.querySelectorAll('[data-rm]').forEach(b => b.setAttribute('aria-pressed', !w.length && +b.dataset.rm === room));
+    if (w.length) { const l = [...S.shelves.values()].filter(x => x.open && w.every(q => fold(x.name + '|' + x.owner + '|' + x.intro).includes(q))).sort((p, q) => p.no - q.no); box.innerHTML = l.length ? `<div class="list">${l.map(x => line(x.no)).join('')}</div>` : '<p>見つかりませんでした。</p>'; return; }
+    box.innerHTML = `<div class="split"><div><div class="pk"><button class="btn sm" data-mv="-1" ${room ? '' : 'disabled'} aria-label="前の部屋">＜</button><b>第${room + 1}室</b><button class="btn sm" data-mv="1" ${room < pages() - 1 ? '' : 'disabled'} aria-label="次の部屋">＞</button></div>${plan(room, S.max, n => { const x = S.shelves.get(n), [k, t] = kind(n); return { cls: 's-' + k, sub: x && x.open ? esc([...x.owner].slice(0, 4).join('')) : t, title: t + (x && x.open ? ` ${x.name}` : '') }; })}<button class="btn main" id="ent" style="width:100%;margin-top:10px">第${room + 1}室へ入る</button></div><div class="list">${nos(room).map(line).join('')}</div></div>`;
+  };
+  $('#rq').oninput = draw; el.onclick = e => { const a = e.target.closest('[data-rm]'), m = e.target.closest('[data-mv]'), n = e.target.closest('.plan [data-no]'); if (a) { room = +a.dataset.rm; $('#rq').value = ''; draw(); } else if (m) { room += +m.dataset.mv; draw(); } else if (n) { dlg.close(); goShelf(+n.dataset.no); } else if (e.target.closest('#ent')) { dlg.close(); enterRoom(room); } }; draw();
+}
+
+/* ---- 管理者: 貸し棚の管理 ---- */
+let rentFilter = 'all';
+async function rentals(msg = '') {
+  if (!dlg.open || !dlg.classList.contains('wide')) open('貸し棚の管理', '<p>読み込んでいます…</p>', true); let d; try { d = await api('admin.rentals'); } catch (e) { return void (body.innerHTML = `<div class="msg err">${esc(e.message)}</div>`); }
+  const by = new Map(d.shelves.map(x => [x.no, x])), wish = new Map(d.requests.filter(q => q.no).map(q => [q.no, q])), left = x => x.end ? Math.round((new Date(x.end) - new Date(d.today)) / 864e5) : 1e9, near = x => left(x) >= 0 && left(x) <= 14;
+  const st = n => { const x = by.get(n); return x ? x.state : wish.has(n) ? 'wish' : 'free'; }, all = Array.from({ length: d.max }, (_, i) => i + 1), cnt = k => k === 'near' ? d.shelves.filter(near).length : all.filter(n => st(n) === k).length;
+  const NAME = { ...STATE, wish: '申請あり', free: '空き', near: '14日以内に終了' }, hit = n => rentFilter === 'all' || (rentFilter === 'near' ? by.has(n) && near(by.get(n)) : st(n) === rentFilter), scroll = body.scrollTop;
+  const el = open('貸し棚の管理', `<div class="msg">${esc(msg)}</div><p class="note" style="margin:0 0 10px">${dateText(d.today)}${d.holiday ? '・祝日' : ''} ${d.now} 現在　使用中 ${d.shelves.length} / ${d.max}台</p>
+  <div class="chips">${['all', 'on', 'off', 'soon', 'near', 'ended', 'paused', 'wish', 'free'].map(k => `<button data-f="${k}" aria-pressed="${rentFilter === k}" class="c-${k}"><i></i>${k === 'all' ? 'すべて' : NAME[k]} <b>${k === 'all' ? d.max : cnt(k)}</b></button>`).join('')}</div>
+  ${d.requests.length ? `<h3>承認待ちの申請（${d.requests.length}件）</h3><div class="cards">${d.requests.map(q => `<div class="manage"><span class="tag sel">${q.kind === 'change' ? '変更' : '新規'}</span> <b>${esc(q.name)}</b><br><small>${esc(q.owner)} さん（${esc(q.code)}）　本 ${q.books}冊</small><dl class="facts" style="margin:8px 0 0"><dt>場所</dt><dd>${q.kind === 'change' ? `${q.current}番 → ` : ''}${q.no ? spot(q.no) + (by.has(q.no) && q.no !== q.current ? ' <span class="tag bad">使用中</span>' : '') : 'おまかせ'}</dd><dt>期間</dt><dd>${term(q)}</dd><dt>表示</dt><dd>${esc(q.when)}</dd>${q.intro ? `<dt>紹介</dt><dd>${esc(q.intro)}</dd>` : ''}${q.message ? `<dt>連絡</dt><dd>${esc(q.message)}</dd>` : ''}</dl><div class="row"><button class="btn main sm" data-ok="${esc(q.id)}">承認する</button><button class="btn sm" data-ed="${esc(q.id)}">条件を変えて承認</button><button class="btn sm" data-ng="${esc(q.id)}">見送る</button></div></div>`).join('')}</div>` : '<p class="note">承認待ちの申請はありません。</p>'}
+  <h3>見取り図</h3><div class="rooms">${Array.from({ length: Math.ceil(d.max / PER) }, (_, i) => `<section><h4>第${i + 1}室</h4>${plan(i, d.max, n => { const x = by.get(n), k = st(n); return { cls: `s-${k}${x && near(x) ? ' near' : ''}${hit(n) ? '' : ' dim'}`, sub: x ? esc([...x.owner].slice(0, 4).join('')) : k === 'wish' ? '申請' : '', title: NAME[k] + (x ? ` ${x.name} ${x.owner}さん` : '') }; })}</section>`).join('')}</div>
+  <h3>一覧</h3><div class="list">${all.filter(n => by.has(n) && hit(n)).map(n => { const x = by.get(n); return `<button class="li" data-no="${n}"><span class="no s-${x.state}">${n}</span><div><b>${esc(x.name)}</b><small>${esc(x.owner)} さん${x.stopped ? '（会員停止中）' : ''}　本 ${x.books}冊　${term(x)}${near(x) ? `　<b class="warn">あと${left(x)}日</b>` : ''}</small><small>${esc(x.when)}${x.state !== 'on' && x.next ? `　次は ${esc(x.next)}` : ''}</small></div><span class="tag t-${x.state}">${STATE[x.state]}</span></button>`; }).join('') || '<p>あてはまる棚はありません。</p>'}</div>`, true);
+  body.scrollTop = scroll; const Q = i => d.requests.find(q => q.id === i), used = new Set(by.keys()), on = (s, f) => el.querySelectorAll(s).forEach(x => { x.onclick = () => f(x); });
+  const done = async (r, t) => { await load(); await rentals(t + (r.mailed ? '結果をメールでお知らせしました。' : 'メールは送れませんでした。直接お知らせください。')); };
+  on('[data-f]', x => { rentFilter = x.dataset.f; rentals(); });
+  on('[data-ok]', x => busy(x, '承認中…', async () => { const r = await api('admin.decide', { id: x.dataset.ok, approve: true }); await done(r, `${r.no}番で承認しました。`); }));
+  on('[data-ng]', x => { const q = Q(x.dataset.ng), e2 = open('申請を見送る', `<div class="msg"></div><p style="margin-bottom:12px"><b>${esc(q.name)}</b>（${esc(q.owner)} さん）</p><form><label class="f"><span>申請者へのひとこと</span><textarea name="note" maxlength="300" placeholder="理由や、別の案があれば"></textarea></label><div class="row"><button class="btn main">見送る</button><button type="button" class="btn" data-act="rentals">戻る</button></div></form>`), f = e2.querySelector('form'); f.onsubmit = e => { e.preventDefault(); busy(f.querySelector('.main'), '送信中…', async () => { const r = await api('admin.decide', { id: q.id, approve: false, note: f.note.value }); await done(r, '見送りにしました。'); }); }; });
+  on('[data-ed]', x => { const q = Q(x.dataset.ed), e2 = open('条件を変えて承認', `<div class="msg"></div><p style="margin-bottom:8px"><b>${esc(q.name)}</b>（${esc(q.owner)} さん）</p><form><h3>場所</h3><div id="pkb"></div>${schedForm(q)}<label class="f" style="margin-top:14px"><span>申請者へのひとこと</span><textarea name="note" maxlength="300" style="min-height:76px"></textarea></label><div class="row"><button class="btn main">この条件で承認する</button><button type="button" class="btn" data-act="rentals">戻る</button></div></form>`), f = e2.querySelector('form'), ok = q.no && (!used.has(q.no) || q.no === q.current), pk = picker($('#pkb'), { used, own: q.current, value: ok ? q.no : q.current, max: d.max }); bindSched(f); f.onsubmit = e => { e.preventDefault(); busy(f.querySelector('.main'), '承認中…', async () => { const r = await api('admin.decide', { id: q.id, approve: true, no: pk.value, terms: readSched(f), note: f.note.value }); await done(r, `${r.no}番で承認しました。`); }); }; });
+  on('[data-no]', b => {
+    const n = +b.dataset.no, x = by.get(n); if (!x) { const q = wish.get(n); return q ? el.querySelector(`[data-ok="${CSS.escape(q.id)}"]`).closest('.manage').scrollIntoView({ block: 'center' }) : toast(`${spot(n)} は空いています。`); }
+    const e2 = open(`${n}番　${x.name}`, `<div class="msg"></div><p><span class="tag t-${x.state}">${STATE[x.state]}</span>　${esc(x.owner)} さん（${esc(x.code)}）　本 ${x.books}冊</p>${x.intro ? `<p class="word" style="margin:10px 0 0">${esc(x.intro)}</p>` : ''}<p class="note">${spot(n)}　利用開始 ${esc(x.since.slice(0, 10))}</p><div class="row"><button class="btn sm" id="ps">${x.paused ? '表示を再開する' : '一時停止する'}</button><button class="btn sm" id="fr">棚を空ける</button><button class="btn sm" data-act="rentals">戻る</button></div><form style="margin-top:20px"><h3>場所</h3><div id="pkb"></div>${schedForm(x)}<button class="btn main" style="width:100%">変更を保存</button></form>`), f = e2.querySelector('form'), pk = picker($('#pkb'), { used, own: n, value: n, any: false, max: d.max }); bindSched(f);
+    f.onsubmit = e => { e.preventDefault(); busy(f.querySelector('.main'), '保存中…', async () => { const r = await api('admin.shelfSet', { no: n, newNo: pk.value, terms: readSched(f) }); await load(); await rentals(`${r.no}番の設定を保存しました。`); }); };
+    $('#ps').onclick = e => busy(e.currentTarget, '処理中…', async () => { await api('admin.shelfSet', { no: n, paused: !x.paused }); await load(); await rentals(x.paused ? `${n}番の表示を再開しました。` : `${n}番を一時停止しました。本人以外には見えません。`); });
+    $('#fr').onclick = e => { const t = e.currentTarget; if (!t.dataset.ok) { t.dataset.ok = 1; t.textContent = '本当に空ける（本の登録は残ります）'; t.classList.add('main'); return; } busy(t, '処理中…', async () => { await api('admin.releaseShelf', { no: n }); await load(); await rentals(`${n}番を空けました。`); }); };
+  });
+}
+$('#view').onclick = e => { const b = e.target.closest('[data-v]'); if (!b || b.dataset.v === S.view) return; if (b.dataset.v === 'member' && online() && !S.ready) return toast('みんなの棚は、GASを v1.4.0 に更新すると使えます。'); setView(b.dataset.v); if (S.view === 'member') toast('棚1台が会員1人分です。看板を押すと近づきます。'); };
+$('#pPrev').onclick = () => step(-1); $('#pNext').onclick = () => step(1); $('#pName').onclick = () => { const n = bayNo(); n ? shelfInfo(n) : roomList(S.page); }; $('#pList').onclick = () => roomList(S.page);
 
 const fold = s => String(s || '').normalize('NFKC').toLowerCase().replace(/[\u30a1-\u30f6]/g, c => String.fromCharCode(c.charCodeAt(0) - 96)).replace(/[\s・、。「」]/g, '');
 const row = b => { const d = dress(b); return `<button class="li" data-open="${esc(b.id)}"><span class="sp" style="background:${esc(d.color)}"></span><div><b>${esc(b.title)}</b><small>${esc([b.author, b.eventDate && dateText(b.eventDate), shelfName(b.shelf), !b.sample && b.ownerName && b.ownerName + ' さん'].filter(Boolean).join(' ／ '))}</small></div></button>`; };
@@ -171,7 +274,7 @@ function shareSheet({ title, text, url, warn, bad }) {
 function shelves() {
   const cnt = id => S.books.filter(b => b.shelf === id).length;
   open('売り場', `<div class="grid">${[['entrance', '入口'], ['feature', '特集台'], ...SHELVES.map(s => [s.id, s.name]), ['window', '窓辺']].map(([i, n]) => `<button class="btn" data-go="${i}">${n.replace(/・/g, '・<wbr>').replace('（', '<wbr>（')}</button>`).join('')}</div>
-  ${(() => { const l = [...S.shelves.values()].filter(x => x.open).sort((p, q) => p.no - q.no); return `<h3>みんなの棚（${l.length}）</h3>${l.length > 8 ? '<label class="f"><span>棚の名前・持ち主でさがす</span><input id="shq" type="search" autocomplete="off"></label>' : ''}<div class="list" id="shl">${l.map(x => `<button class="li" data-shelf="${x.no}" data-k="${esc(fold(x.name + x.owner + x.intro))}"><span class="sp" style="background:${esc(x.color)}"></span><div><b>${esc(x.name)}</b><small>${x.no}番 ／ ${esc(x.owner)} さん ／ ${onShelf(x.no).length}冊</small></div></button>`).join('') || '<p>まだ公開されている棚がありません。</p>'}</div><h3>ジャンルの一覧</h3>`; })()}
+  ${(() => { const l = [...S.shelves.values()].filter(x => x.open).sort((p, q) => p.no - q.no); return `<h3>みんなの棚（${l.length}）</h3><button class="btn" data-act="roomList" style="width:100%;margin-bottom:12px">第1室〜第${pages()}室の見取り図と一覧</button>${l.length > 8 ? '<label class="f"><span>棚の名前・持ち主でさがす</span><input id="shq" type="search" autocomplete="off"></label>' : ''}<div class="list" id="shl">${l.map(x => `<button class="li" data-shelf="${x.no}" data-k="${esc(fold(x.name + x.owner + x.intro))}"><span class="sp" style="background:${esc(x.color)}"></span><div><b>${esc(x.name)}</b><small>${x.no}番 ／ ${esc(x.owner)} さん ／ ${onShelf(x.no).length}冊</small></div></button>`).join('') || '<p>まだ公開されている棚がありません。</p>'}</div><h3>ジャンルの一覧</h3>`; })()}
   ${SHELVES.map(s => { const l = S.books.filter(b => b.shelf === s.id); return l.length ? `<details><summary>${s.name}の一覧（${cnt(s.id)}）</summary><div class="list">${l.map(row).join('')}</div></details>` : ''; }).join('')}`);
   const q = $('#shq'); if (q) q.oninput = () => { const w = fold(q.value); document.querySelectorAll('#shl .li').forEach(x => { x.hidden = !x.dataset.k.includes(w); }); };
 }
@@ -186,8 +289,8 @@ function marks() { const l = S.books.filter(b => S.marks.has(b.id)); open('し�
 function menu() {
   const b = (a, t, s) => `<button class="li" data-act="${a}"><div><b>${t}</b><small>${s}</small></div></button>`;
   open('メニュー', `${online() ? '' : '<div class="msg">見本モードです。会員登録・AI・写真登録は、config.js にGASのURLを設定すると使えます。</div>'}${S.me ? `<p style="margin-bottom:12px">${esc(S.me.nickname)} さん　<span class="tag">会員番号 ${esc(S.me.memberCode)}</span></p>` : ''}<div class="list">
-  ${b('guide', '使い方ガイド', '歩き方、検索、音声入力、公開設定など')}${S.me ? b('myShelf', 'わたしの本棚', myShelf() ? `${myShelf().no}番　${esc(myShelf().name)}` : '1人1台、自分の棚を借りられます') + b('add', '本・イベントを登録', '写真から自動で読み取れます') + b('mine', '公開管理', '見せる相手と、公開・非公開の切り替え') : ''}${b('ai', 'AIの設定', 'モードと思考レベル')}${b('shareShop', 'お店を共有', 'LINEなどで書林のリンクを送る')}
-  ${S.me ? b('password', 'パスワード変更', '') + (S.me.isAdmin ? b('admin', '管理者メニュー', '会員と公開中の登録') : '') + b('logout', 'ログアウト', '') : b('login', 'ログイン・会員登録', '')}</div><p class="ver">書林 ${esc(C.APP_VERSION)}</p>`);
+  ${b('guide', '使い方ガイド', '歩き方、検索、音声入力、公開設定など')}${S.me ? b('myShelf', 'わたしの貸し棚', myShelf() ? `${myShelf().no}番　${esc(myShelf().name)}${myShelf().closed ? '（' + STATE[myShelf().state] + '）' : ''}` : S.req ? S.req.status === 'pending' ? '申請中（承認待ち）' : '申請は見送られました' : '管理者に申請して、自分の棚を借りる') + b('add', '本・イベントを登録', '写真から自動で読み取れます') + b('mine', '公開管理', '見せる相手と、公開・非公開の切り替え') : ''}${b('ai', 'AIの設定', 'モードと思考レベル')}${b('shareShop', 'お店を共有', 'LINEなどで書林のリンクを送る')}
+  ${S.me ? b('password', 'パスワード変更', '') + (S.me.isAdmin ? b('rentals', '貸し棚の管理' + (S.pending ? ` <span class="new">申請 ${S.pending}件</span>` : ''), '申請の承認、場所と表示時間、使用状況') + b('admin', '管理者メニュー', '会員と公開中の登録') : '') + b('logout', 'ログアウト', '') : b('login', 'ログイン・会員登録', '')}</div><p class="ver">書林 ${esc(C.APP_VERSION)}</p>`);
 }
 const CONS = [['notice', '注意書き', '登録した内容は、選んだ範囲の人に表示されます。他人の個人情報や、権利を侵害する画像・文章は登録しません。データは運営者のGoogleスプレッドシートとDriveに保存され、AI機能で送った文章や写真はGoogleのGeminiで処理されます。'], ['disclaimer', '免責事項', '掲載内容やAIの回答の正確さは保証されません。サービスの停止やデータの消失が起きることがあります。'], ['ownRisk', '自己責任での利用', '利用者自身の判断と責任で利用します。イベントへの参加や購入も、内容を自分で確かめて行います。'], ['dispute', '当事者間での問題解決', '利用者どうしの問題は、当事者間で話し合って解決します。']];
 const consent = () => `<h3>利用条件への同意</h3>${CONS.map(c => `<label class="ck"><input type="checkbox" name="${c[0]}" data-c><span><b>${c[1]}</b><small>${c[2]}</small></span></label>`).join('')}`;
@@ -247,7 +350,7 @@ function editor(b = {}, type) {
       say(r.unsure.length ? '読み取りました。黄色の欄は自信がない部分です。必ずご確認ください。' : '読み取りました。間違いがないかご確認ください。');
     } catch (x) { if (f.isConnected) say(x.message + ' 手で入力して登録することもできます。', true); }
   };
-  f.onsubmit = e => { e.preventDefault(); const i = Object.fromEntries(new FormData(f)); i.id = b.id; i.color = b.color; i.face = f.face.checked; const uc = $('#uc'); busy(f.querySelector('.main'), '保存中…', async () => { const r = await api('items.save', { item: i, cover: cover && uc && uc.checked ? cover : '', removeCover: remove }); await load(); if (b.id) { await closeBook(); toast('保存しました'); mine(); } else manage(r.id, '登録しました。いまは非公開です。見せる相手を選べます。'); }); };
+  f.onsubmit = e => { e.preventDefault(); const i = Object.fromEntries(new FormData(f)); i.id = b.id; i.color = b.color; i.face = f.face.checked; const uc = $('#uc'); busy(f.querySelector('.main'), '保存中…', async () => { const r = await api('items.save', { item: i, cover: cover && uc && uc.checked ? cover : '', removeCover: remove }); await load(); if (b.id) { await closeBook(); toast('保存しました'); mine(); } else manage(r.id, '登録しました。いまは非公開です。見せる相手を選べます。' + (S.ready && !myShelf() && i.type === 'book' ? '貸し棚に並べるには、メニューの「わたしの貸し棚」から申請してください。' : '')); }); };
 }
 
 /* ---------- 公開管理 ---------- */
@@ -298,10 +401,10 @@ async function admin() {
 
 /* ---------- 使い方 ---------- */
 function guide() {
-  const g = [['店内を歩く', ['床の矢印を押すと、そこへ移動します。看板や「売り場」からも移動できます。', '画面をなぞると、まわりを見渡せます。2本の指かマウスのホイールで拡大できます。']], ['ジャンルの棚と、みんなの棚', ['左下のボタンで切り替えます。「ジャンル」は12の分野ごと、「みんなの棚」は会員ごとに本が並びます。', '「みんなの棚」では、棚1台が会員1人分です。下の「＜ ＞」で次の棚へ移り、棚の名前を押すと紹介と本の一覧が開きます。']], ['自分の本棚', ['会員は1人1台、本棚を持てます。「空いています」の棚を押すか、メニューの「わたしの本棚」から借ります。', '棚の名前・紹介・看板の色を決められます。登録した本は、自分の棚とジャンルの棚の両方に並びます。', '見本の本は「わたしの棚に置く」で自分の棚にも置けます。', '非公開の本は、棚に並んでいても自分にしか見えません。']], ['本を手に取る', ['文字の入った背表紙や、表紙の見える本を押します。無地に近い本は棚の飾りです。', '手に取った本は、指でなぞると裏や背も見られます。左上の「＜」で棚に戻ります。']], ['検索と音声入力', ['虫眼鏡を押して、書名・著者・ことばでさがします。', 'マイクを押すと声で入力できます。話の途中で間が空いても聞き続け、もう一度押すと止まります。']], ['しおり', ['「しおりをはさむ」を押した本は、右上のしおりから開けます。ログインすると、別の端末でも使えます。']], ['読み上げ', ['本を開いて「読み上げる」を押します。会員はGeminiの声、それ以外の方は端末の声になります。']], ['店員に相談（AI）', ['ふだんは「日々の暮らしをサポート」と、思考レベル「低」で十分です。', 'じっくり比べたいときは、思考レベルの「高」を選びます。返事に時間がかかります。', '「自動モード」では、相談の内容に合わせて思考レベルが決まります。', 'AIの答えは間違うことがあります。大事なことはご自身で確かめてください。']], ['写真から登録', ['メニューの「本・イベントを登録」で、表紙やチラシを撮ると、タイトルや日時が自動で入ります。', '黄色の欄は読み取りに自信がない部分です。']], ['公開の設定', ['登録した直後は、必ず「非公開（自分だけ）」です。', '「公開管理」で、指定した会員・登録会員・全体から選べます。スイッチで公開と非公開を切り替えられます。', '家族や友人を指定するには、相手の会員番号かメールアドレスを入力します。']], ['共有', ['本を開いて「共有する」を押すと、LINEなどでリンクを送れます。リンクを送っても、公開範囲の外の人には見えません。']], ['パスワード', ['初回は、メールの仮パスワードでログインし、自分のパスワードに変えます。', '忘れたときは、ログイン画面の「パスワードを忘れた」から再発行できます。目のマークで文字を確認できます。']]];
+  const g = [['店内を歩く', ['床の矢印を押すと、そこへ移動します。看板や「売り場」からも移動できます。', '画面をなぞると、まわりを見渡せます。2本の指かマウスのホイールで拡大できます。']], ['ジャンルの棚と、みんなの棚', ['左下のボタンで切り替えます。「ジャンル」は12の分野ごと、「みんなの棚」は会員ごとに本が並びます。', '「みんなの棚」では、棚1台が会員1人分です。棚は第1室から第9室まであり、下の「＜ ＞」で部屋を切り替えます。棚の前では、隣の棚へ移ります。', '「一覧」を押すと、部屋ごとの見取り図と棚の一覧が開きます。番号を押すと、その棚の前へ移動します。']], ['貸し棚を使う', ['会員は、管理者に申請して承認されると、1人1台の棚を使えます。「空いています」の棚を押すか、メニューの「わたしの貸し棚」から申請します。', '申請では、見取り図から場所を選び、期間・曜日・時間帯を決めます。平日だけ、土日・祝日だけも選べます。', '承認後も、棚の名前と曜日・時間帯はいつでも変えられます。場所と期間を変えるときは、もう一度申請します。', '時間外の棚は「ただいま時間外」と表示され、本は隠れます。', '見本の本は「わたしの棚に置く」で自分の棚にも置けます。非公開の本は、自分にしか見えません。']], ['本を手に取る', ['文字の入った背表紙や、表紙の見える本を押します。無地に近い本は棚の飾りです。', '手に取った本は、指でなぞると裏や背も見られます。左上の「＜」で棚に戻ります。']], ['検索と音声入力', ['虫眼鏡を押して、書名・著者・ことばでさがします。', 'マイクを押すと声で入力できます。話の途中で間が空いても聞き続け、もう一度押すと止まります。']], ['しおり', ['「しおりをはさむ」を押した本は、右上のしおりから開けます。ログインすると、別の端末でも使えます。']], ['読み上げ', ['本を開いて「読み上げる」を押します。会員はGeminiの声、それ以外の方は端末の声になります。']], ['店員に相談（AI）', ['ふだんは「日々の暮らしをサポート」と、思考レベル「低」で十分です。', 'じっくり比べたいときは、思考レベルの「高」を選びます。返事に時間がかかります。', '「自動モード」では、相談の内容に合わせて思考レベルが決まります。', 'AIの答えは間違うことがあります。大事なことはご自身で確かめてください。']], ['写真から登録', ['メニューの「本・イベントを登録」で、表紙やチラシを撮ると、タイトルや日時が自動で入ります。', '黄色の欄は読み取りに自信がない部分です。']], ['公開の設定', ['登録した直後は、必ず「非公開（自分だけ）」です。', '「公開管理」で、指定した会員・登録会員・全体から選べます。スイッチで公開と非公開を切り替えられます。', '家族や友人を指定するには、相手の会員番号かメールアドレスを入力します。']], ['共有', ['本を開いて「共有する」を押すと、LINEなどでリンクを送れます。リンクを送っても、公開範囲の外の人には見えません。']], ['パスワード', ['初回は、メールの仮パスワードでログインし、自分のパスワードに変えます。', '忘れたときは、ログイン画面の「パスワードを忘れた」から再発行できます。目のマークで文字を確認できます。']]];
   open('使い方ガイド', `<div class="guide">${g.map(([t, l]) => `<h3>${t}</h3><ul>${l.map(x => `<li>${x}</li>`).join('')}</ul>`).join('')}</div>`);
 }
-const ACT = { guide, add: () => editor(), addEvent: () => editor({}, 'event'), addBook: () => editor({}, 'book'), shelfEdit: () => claim(), claim: (a, no) => claim(no), myShelf: () => { const m = myShelf(); if (!m) return claim(); dlg.close(); goShelf(m.no); shelfInfo(m.no); }, mine, ai: aiSettings, shareShop: () => share(null), password, admin, logout: () => signOut(), login: () => login() };
+const ACT = { guide, add: () => editor(), addEvent: () => editor({}, 'event'), addBook: () => editor({}, 'book'), roomList: () => roomList(), shelfEdit, applyChange: () => apply(), rentals: () => rentals(), shelfInfo: (a, no) => shelfInfo(no), claim: (a, no) => claim(no), myShelf: () => { const m = myShelf(); if (!m) return S.req ? requestInfo() : claim(); dlg.close(); goShelf(m.no); shelfInfo(m.no); }, mine, ai: aiSettings, shareShop: () => share(null), password, admin, logout: () => signOut(), login: () => login() };
 $('#bShelf').onclick = shelves; $('#bSearch').onclick = search; $('#bMark').onclick = marks; $('#bMenu').onclick = menu; $('#bClerk').onclick = clerk;
 $('#logo').onclick = async () => { await closeBook(); if (S.shop) S.shop.goTo('entrance'); };
 
@@ -325,7 +428,7 @@ async function entrance() {
   const chars = SAMPLE_BOOKS.map(b => b.title + b.author).join('') + SHELVES.map(s => s.name).join('') + '年の瀬に開きたい本書林';
   await wait(document.fonts.load('700 40px "Shippori Mincho"', chars).then(f => Promise.all([document.fonts.load('800 40px "Shippori Mincho"', chars), document.fonts.load('600 40px "Shippori Mincho"', chars)])).catch(() => {}), 4000);
   try {
-    const { Store } = await import('./js/store3d.js?v=1.3.0');
+    const { Store } = await import('./js/store3d.js?v=1.4.0');
     S.shop = new Store($('#shop'), $('#hero'), { getCover, onBook: showBook, onAct: (a, no) => ACT[a] && ACT[a](null, no), onShelf: shelfInfo, onMove: () => setTimeout(where), onHover(b, x, y) { const t = $('#tip'); t.hidden = !b; if (b) { t.textContent = b.title; t.style.left = Math.max(90, Math.min(innerWidth - 90, x)) + 'px'; t.style.top = Math.max(60, y) + 'px'; } } });
     S.books = C.SHOW_SAMPLE_BOOKS ? SAMPLE_BOOKS : []; stock();
   } catch (e) { console.error(e); $('#bar').style.background = '#efe2ca'; toast('この端末では3Dを表示できません。「売り場」の一覧から本を選べます。'); }
@@ -334,6 +437,9 @@ async function entrance() {
   $('#veil').classList.add('off'); setTimeout(() => $('#veil').remove(), 1000);
   if (C.WINDOW_VIDEO && S.shop) film(C.WINDOW_VIDEO).then(s => { const v = video(s); v.loop = true; v.oncanplay = () => { v.oncanplay = null; S.shop.setView(v); credit(); }; v.play().catch(() => addEventListener('pointerdown', () => v.play(), { once: true })); }).catch(e => console.warn('窓の映像を表示できません', e));
   if (data) await data.catch(() => {});
+  setInterval(async () => { // 表示時間の切り替わりを、開いたままの画面にも反映する
+    if (document.hidden || S.cur || dlg.open || !(S.pending || S.me || [...S.shelves.values()].some(x => x.timed))) return; const old = S.sig; try { const d = await api('items.list'); if (JSON.stringify(d) !== old && !S.cur && !dlg.open) await load(d); } catch (_) { /* 次の回に任せる */ }
+  }, 300000);
   if ((wanted || wantShelf) && !afterLink() && (wanted || wantShelf)) { if (!S.me && online()) login('in', 'この共有リンクは、公開相手だけが見られます。心当たりのある方はログインしてください。'); else { toast('このリンクの本や棚は、見つからないか公開されていません。'); wanted = ''; wantShelf = 0; } }
   else if (!store.get('seen', false) && !S.cur) { store.set('seen', true); toast('床の矢印で移動、なぞって見回せます。気になる本を押してみてください。'); }
 })();

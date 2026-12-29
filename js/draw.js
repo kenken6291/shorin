@@ -271,5 +271,5 @@ export function genreSign(text, w = 900, h = 190) {
 export function card(a, b) {
   const c = canvas(560, 300), g = c.getContext('2d'); g.fillStyle = '#fffaf0'; g.fillRect(0, 0, 560, 300); paper(g, 560, 300, .03);
   g.strokeStyle = '#d7a13c'; g.lineWidth = 5; g.strokeRect(16, 16, 528, 268); g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.fillStyle = '#33271d'; g.font = `700 62px ${SERIF}`; g.fillText(a, 280, 112); g.fillStyle = '#a8322a'; g.font = `700 35px ${SANS}`; g.fillText(b, 280, 206); return c;
+  g.fillStyle = '#33271d'; g.font = `700 62px ${SERIF}`; g.fillText(a, 280, 112); g.fillStyle = '#a8322a'; g.font = `700 35px ${SANS}`; const bw = g.measureText(b).width; if (bw > 500) g.font = `700 ${35 * 500 / bw}px ${SANS}`; g.fillText(b, 280, 206); return c;
 }

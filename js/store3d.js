@@ -1,7 +1,7 @@
 // 3D店内。棚・本・光・移動・本を手に取る動き
 import * as THREE from '../vendor/three.module.min.js';
-import * as D from './draw.js?v=1.3.0';
-import { SHELVES, FEATURE } from './books.js?v=1.3.0';
+import * as D from './draw.js?v=1.4.0';
+import { SHELVES, FEATURE } from './books.js?v=1.4.0';
 
 const W = 10, H = 9, TOP = 3.2, PI = Math.PI;
 const BOOK_H = .3, BOOK_W = .211, V3 = THREE.Vector3;
@@ -186,7 +186,7 @@ export class Store {
 
   board(text, w, p, ry, shelf, hang, own) {
     const h = own ? own.h : w * .275, black = new THREE.MeshLambertMaterial({ color: '#2c2723' }), face = new THREE.MeshLambertMaterial({ map: tex(own ? own.c : D.sign(text), 8), emissive: '#ffffff', emissiveIntensity: .12 }); face.emissiveMap = face.map;
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, .025), [black, black, black, black, face, hang ? face : black]); m.position.copy(p); m.rotation.y = ry; m.castShadow = true; m.userData = { go: shelf }; if (own && own.g) { m.userData.shelfNo = own.no; own.g.add(m); return m; } this.scene.add(m); (this.genreSigns = this.genreSigns || []).push(m); this.signs = this.genreSigns;
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, .025), [black, black, black, black, face, hang ? face : black]); m.position.copy(p); m.rotation.y = ry; m.castShadow = true; m.userData = { go: shelf }; if (own && own.g) { m.userData.shelfNo = own.no; own.g.add(m); if (hang) [-.42, .42].forEach(k => { const l = TOP - p.y - h / 2, o = new THREE.Mesh(new THREE.CylinderGeometry(.005, .005, l), black); o.position.set(p.x + k * w, TOP - l / 2, p.z); own.g.add(o); }); return m; } this.scene.add(m); (this.genreSigns = this.genreSigns || []).push(m); this.signs = this.genreSigns;
     if (hang) [-.42, .42].forEach(k => { const l = TOP - p.y - h / 2, o = new THREE.Mesh(new THREE.CylinderGeometry(.005, .005, l), black); o.position.set(p.x + k * w, TOP - l / 2, p.z); m.attach(o); });
   }
 
@@ -278,14 +278,15 @@ export class Store {
 
   // 会員の棚: BAYS の1台が1人分。view.shelves は 番号→棚
   memberBays(G, list, view) {
-    const base = view.page * BAYS.length;
+    const base = view.page * BAYS.length, rs = this.board('', 1.02, new V3(3.55, 2.62, -1.6), 0, '', true, { h: .2805, g: G, c: D.sign('第' + (view.page + 1) + '室') });
+    rs.userData = { act: 'roomList' }; this.signs = this.signs.concat(rs);
     BAYS.forEach((b, i) => {
       const no = base + i + 1; if (no > view.max) return;
       const s = view.shelves.get(no), o = mat4(b.x, 0, b.z, b.ry), at = (x, y, z) => new V3(x, y, z).applyMatrix4(o);
       const sg = this.board('', .84, at(0, b.low ? 1.51 : 2.045, b.low ? .1 : .2), b.ry, 'bay' + i, false, { h: .177, no, g: G, c: D.shelfSign(no, s ? s.open ? s.name : '準備中' : '空き棚', s ? s.open ? s.color || undefined : '#8a7862' : '#d9c39c') });
       this.signs = this.signs.concat(sg);
       const rows = this.rows.filter(r => r.b === b).sort((p, q) => q.y - p.y), books = s ? list.filter(k => k.shelfNo === no && k.type !== 'event') : [];
-      const say = !s ? ['空いています', view.me ? '押すと、この棚を借りられます' : '会員になると借りられます', 'claim'] : s.mine && !books.length ? ['ようこそ', '押すと、本を置けます', 'add'] : null;
+      const say = !s ? no === view.wish ? ['申請中です', '承認をお待ちください', 'myShelf'] : ['空いています', view.me ? '押すと、利用を申請できます' : '会員になると申請できます', 'claim'] : s.open && s.closed && !books.length && !s.mine ? ['ただいま時間外', s.state === 'soon' ? s.next : s.when, 'shelfInfo'] : s.mine && !books.length ? ['ようこそ', '押すと、本を置けます', 'add'] : null;
       if (say) {
         const m = new THREE.Mesh(new THREE.BoxGeometry(.5, .268, .01), [0, 1, 2, 3, 4, 5].map(k => new THREE.MeshLambertMaterial(k === 4 ? { map: tex(D.card(say[0], say[1]), 8) } : { color: '#fffaf0' })));
         m.position.copy(at(0, rows[1].y + .14, .08)); m.rotation.set(-.12, b.ry, 0, 'YXZ'); m.castShadow = true; m.userData = { act: say[2], no }; G.add(m); this.pick.push(m);
