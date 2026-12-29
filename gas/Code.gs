@@ -1,5 +1,5 @@
 /**
- * 3Dバーチャル書店「書林」 バックエンド  v1.1.0
+ * 3Dバーチャル書店「書林」 バックエンド  v1.1.1
  * Google Apps Script ウェブアプリ + スプレッドシート + Google Drive + Gemini API
  *
  * ■ 最初に一度だけ: 関数「setup」を実行（シートとフォルダを自動作成します）
@@ -22,7 +22,7 @@
  *   AI_DAILY_LIMIT     会員1人が1日に使えるAIの回数（既定 40）
  */
 
-const APP_VERSION = 'v1.1.0';
+const APP_VERSION = 'v1.1.1';
 const CONSENT_VERSION = '2026-12-29';
 const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/interactions';
 
@@ -122,8 +122,18 @@ function doPost(e) {
   } catch (err) {
     if (err && err.code) return json_({ ok: false, error: { code: err.code, message: err.message } });
     console.error(err && err.stack || err);
-    return json_({ ok: false, error: { code: 'SERVER', message: '処理中に問題が起きました。少し待ってからもう一度お試しください。' } });
+    return json_({ ok: false, error: trouble_(err) });
   }
+}
+
+/** 想定外のエラーを、原因の手がかりつきの文にする。メールアドレスやIDは伏せる */
+function trouble_(err) {
+  const raw = String(err && err.message || err);
+  if (/権限|承認|permission|authoriz/i.test(raw)) {
+    return { code: 'AUTH_SETUP', message: 'GASの権限が、公開中のデプロイに入っていません。運営者は appsscript.json を確認し、testMail を実行して承認したあと、「デプロイを管理」→ 鉛筆 →「新バージョン」で更新してください。' };
+  }
+  const detail = raw.replace(/[^\s@]+@[^\s@]+/g, '***').replace(/[A-Za-z0-9_\-]{20,}/g, '***').slice(0, 160);
+  return { code: 'SERVER', message: '処理中に問題が起きました。少し待ってからもう一度お試しください。（詳細: ' + detail + '）' };
 }
 
 const ACTIONS = {

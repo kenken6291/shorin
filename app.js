@@ -13,9 +13,13 @@ const S = { me: null, mine: [], books: [], marks: new Set(store.get('marks', [])
 /* ---------- 小さな道具 ---------- */
 let tt; function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 4200); }
 const dlg = $('#dlg'), body = $('#dBody');
-function open(title, html) { V.stopListening(); $('#dTitle').textContent = title; body.innerHTML = html; body.scrollTop = 0; if (!dlg.open) dlg.showModal(); return body; }
-$('#dClose').onclick = () => dlg.close(); dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
-dlg.addEventListener('close', () => { V.stopListening(); if (S.me && S.me.mustChange) { signOut(true); toast('新しいパスワードが未設定のため、ログアウトしました'); } });
+function open(title, html) { V.stopListening(); $('#dTitle').textContent = title; body.innerHTML = html; $('#dClose').hidden = locked(); body.scrollTop = 0; if (!dlg.open) dlg.showModal(); return body; }
+$('#dClose').onclick = () => dlg.close(); // 欄外を押して閉じるのは、入力欄のない画面だけ（入力中の内容が消えないように）
+let downOut = false; dlg.addEventListener('pointerdown', e => { downOut = e.target === dlg; });
+dlg.addEventListener('click', e => { if (e.target === dlg && downOut && !body.querySelector('form')) dlg.close(); });
+const locked = () => !!(S.me && S.me.mustChange); // 仮パスワードの変更が済むまでは閉じない
+dlg.addEventListener('cancel', e => { if (locked()) e.preventDefault(); });
+dlg.addEventListener('close', () => { V.stopListening(); if (locked()) dlg.showModal(); });
 const say = (m, bad) => { const e = body.querySelector('.msg'); if (e) { e.textContent = m; e.classList.toggle('err', !!bad); e.scrollIntoView({ block: 'nearest' }); } else toast(m); };
 async function busy(btn, label, fn) { const h = btn.innerHTML; btn.disabled = true; btn.textContent = label; try { return await fn(); } catch (e) { console.warn(e); say(e.message || 'うまくいきませんでした。', true); } finally { btn.disabled = false; btn.innerHTML = h; } }
 const pw = (name, label, ac) => `<label class="f"><span>${label}</span><span class="pw"><input type="password" name="${name}" autocomplete="${ac}" required maxlength="100" autocapitalize="off" spellcheck="false"><button type="button" data-eye aria-label="パスワードを表示" aria-pressed="false">${ico('eye')}</button></span></label>`;
@@ -161,7 +165,8 @@ async function signedIn() {
   await load(); afterLink();
 }
 function password() {
-  const must = S.me.mustChange, el = open(must ? '新しいパスワードを決める' : 'パスワード変更', `<div class="msg">${must ? '仮パスワードでログインしました。続けるには、ご自分のパスワードを設定してください。' : ''}</div><form>${must ? '' : pw('cur', '現在のパスワード', 'current-password')}${pw('n1', '新しいパスワード（英字と数字を含む8文字以上）', 'new-password')}${pw('n2', '新しいパスワード（確認）', 'new-password')}<button class="btn main">変更する</button></form>`), f = el.querySelector('form');
+  const must = S.me.mustChange, el = open(must ? '新しいパスワードを決める' : 'パスワード変更', `<div class="msg">${must ? '仮パスワードでログインしました。続けるには、ご自分のパスワードを設定してください。' : ''}</div><form>${must ? '' : pw('cur', '現在のパスワード', 'current-password')}${pw('n1', '新しいパスワード（英字と数字を含む8文字以上）', 'new-password')}${pw('n2', '新しいパスワード（確認）', 'new-password')}<div class="row"><button class="btn main">変更する</button>${must ? '<button type="button" class="btn" id="later">あとで変える（ログアウト）</button>' : ''}</div></form>`), f = el.querySelector('form');
+  if (must) $('#later').onclick = async () => { await signOut(true); toast('ログアウトしました。次も同じ仮パスワードでログインできます（発行から24時間以内）。'); };
   f.onsubmit = e => { e.preventDefault(); if (f.n1.value !== f.n2.value) return say('新しいパスワードが2つの欄で違っています。', true); busy(f.querySelector('.main'), '変更中…', async () => { const r = await api('auth.change', { currentPassword: f.cur ? f.cur.value : '', newPassword: f.n1.value }); setToken(r.token); S.me = r; await signedIn(); dlg.close(); toast('パスワードを変更しました'); }); };
 }
 async function signOut(quiet) { const p = hasToken() ? api('auth.logout').catch(() => {}) : null; setToken(''); S.me = null; S.chat = []; S.marks = new Set(); store.set('marks', []); if (dlg.open) dlg.close(); await p; await closeBook(); await load(); if (!quiet) toast('ログアウトしました'); }
