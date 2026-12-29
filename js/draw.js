@@ -249,3 +249,27 @@ export function arrow() {
   g.lineCap = g.lineJoin = 'round'; g.lineWidth = 15; g.beginPath(); g.moveTo(128, 186); g.lineTo(128, 74); g.moveTo(82, 118); g.lineTo(128, 72); g.lineTo(174, 118); g.stroke();
   return c;
 }
+
+// 会員の本棚の看板（番号＋名前）
+export function shelfSign(no, name, color = '#2c2723', w = 900, h = 190) {
+  const c = canvas(w, h), g = c.getContext('2d'), light = lum(color) > .58, ink = light ? '#33271d' : '#f7eedb';
+  g.fillStyle = color; g.fillRect(0, 0, w, h); g.strokeStyle = light ? '#b99a62' : '#c9ab74'; g.lineWidth = 6; g.strokeRect(8, 8, w - 16, h - 16);
+  g.fillStyle = ink; g.textBaseline = 'middle'; g.textAlign = 'center'; g.font = `700 52px ${SERIF}`; g.fillText(no, 88, h / 2 + 2);
+  g.globalAlpha = .5; g.fillRect(150, 40, 3, h - 80); g.globalAlpha = 1;
+  let s = 84; g.font = `700 ${s}px ${SERIF}`; const m = g.measureText(name).width; if (m > w - 210) { s *= (w - 210) / m; g.font = `700 ${s}px ${SERIF}`; }
+  g.fillText(name, 150 + (w - 165) / 2, h / 2 + 3); return c;
+}
+// ジャンルの看板。長い名前は「・」で2行に分ける
+export function genreSign(text, w = 900, h = 190) {
+  const c = canvas(w, h), g = c.getContext('2d'); g.fillStyle = '#2c2723'; g.fillRect(0, 0, w, h); g.strokeStyle = '#b99a62'; g.lineWidth = 6; g.strokeRect(8, 8, w - 16, h - 16);
+  const cs = [...text]; let lines = [text];
+  if (cs.length > 11) { let cut = 0, best = 99; cs.forEach((q, i) => { const at = q === '・' ? i + 1 : q === '（' ? i : 0, d = Math.abs(at - cs.length / 2); if (at && d < best) { best = d; cut = at; } }); if (cut) lines = [cs.slice(0, cut).join('').replace(/・$/, ''), cs.slice(cut).join('')]; }
+  g.fillStyle = '#f7eedb'; g.textAlign = 'center'; g.textBaseline = 'middle'; let s = lines.length > 1 ? 66 : 88; g.font = `700 ${s}px ${SERIF}`;
+  const m = Math.max(...lines.map(t => g.measureText(t).width)); if (m > w - 70) { s *= (w - 70) / m; g.font = `700 ${s}px ${SERIF}`; }
+  lines.forEach((t, i) => g.fillText(t, w / 2, h / 2 + 3 + (lines.length > 1 ? (i ? 39 : -39) : 0))); return c;
+}
+export function card(a, b) {
+  const c = canvas(560, 300), g = c.getContext('2d'); g.fillStyle = '#fffaf0'; g.fillRect(0, 0, 560, 300); paper(g, 560, 300, .03);
+  g.strokeStyle = '#d7a13c'; g.lineWidth = 5; g.strokeRect(16, 16, 528, 268); g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = '#33271d'; g.font = `700 62px ${SERIF}`; g.fillText(a, 280, 112); g.fillStyle = '#a8322a'; g.font = `700 35px ${SANS}`; g.fillText(b, 280, 206); return c;
+}

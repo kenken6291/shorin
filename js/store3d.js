@@ -1,7 +1,7 @@
 // 3D店内。棚・本・光・移動・本を手に取る動き
 import * as THREE from '../vendor/three.module.min.js';
-import * as D from './draw.js';
-import { SHELVES, FEATURE } from './books.js';
+import * as D from './draw.js?v=1.3.0';
+import { SHELVES, FEATURE } from './books.js?v=1.3.0';
 
 const W = 10, H = 9, TOP = 3.2, PI = Math.PI;
 const BOOK_H = .3, BOOK_W = .211, V3 = THREE.Vector3;
@@ -11,22 +11,26 @@ export const NODES = {
   entrance: { name: '入口', p: [.9, 1.55, 4.1], t: [-.1, 1.22, -2], tall: { p: [.5, 1.55, 4.2], t: [-1.1, 1.12, -1.4] } },
   center:   { name: '店内中央', p: [1.5, 1.5, .5], t: [.7, 1.35, -4.5] },
   feature:  { name: '特集台', p: [-1.7, 1.72, 3.35], t: [-1.7, .72, 1.95] },
-  novel:    { name: '小説・文芸', p: [-2.3, 1.36, -2.35], t: [-2.3, 1.33, -4.3], tall: { p: [-3.14, 1.36, -2.35], t: [-3.14, 1.33, -4.3] } },
-  travel:   { name: '旅・紀行', p: [-3.75, 1.36, -2.5], t: [-4.1, 1.33, -4.3] },
-  design:   { name: 'デザイン', p: [-1.2, 1.2, .95], t: [-1.2, .82, -.6] },
-  business: { name: 'ビジネス', p: [2.75, 1.38, -.8], t: [4.7, 1.3, -.8] },
+  back:     { name: '奥の棚', p: [-2.75, 1.42, -2.2], t: [-3.1, 1.35, -4.3] },
+  island:   { name: '中央の棚', p: [-.59, 1.28, 1.05], t: [-.59, .84, -.7] },
+  right:    { name: '右の棚', p: [2.5, 1.45, -.3], t: [4.7, 1.3, -.8] },
   event:    { name: 'イベント', p: [3.05, 1.5, -2.5], t: [3.05, 1.55, -4.5] },
   window:   { name: '窓辺', p: [-2.75, 1.4, .3], t: [-5, 1.25, -.5] }
 };
 
+// 棚は12台。1台が1ジャンル（みんなの棚では会員1人分）
 const BAYS = [
-  { shelf: 'travel', x: -4.36, z: -4.33, ry: 0, sign: 1 },
-  { shelf: 'novel', x: -3.14, z: -4.33, ry: 0, sign: 0 },
-  { shelf: 'novel', x: -1.92, z: -4.33, ry: 0, sign: 1 },
-  ...[-.8, .42, -2.02, 1.64, -3.24].map((z, i) => ({ shelf: 'business', x: 4.83, z, ry: -PI / 2, sign: i === 0 ? 1 : 0 })),
-  { shelf: 'design', x: -1.2, z: -.72, ry: 0, low: 1, sign: 1 },
-  { shelf: '', x: -1.2, z: -1.06, ry: PI, low: 1 }
+  ...['travel', 'society', 'novel'].map((shelf, i) => ({ shelf, x: -4.36 + i * 1.22, z: -4.33, ry: 0 })),
+  ...['science', 'study', 'business', 'comic', 'life'].map((shelf, i) => ({ shelf, x: 4.83, z: -3.24 + i * 1.22, ry: -PI / 2 })),
+  ...['art', 'kids'].map((shelf, i) => ({ shelf, x: -1.2 + i * 1.22, z: -.72, ry: 0, low: 1 })),
+  ...['magazine', 'other'].map((shelf, i) => ({ shelf, x: -1.2 + i * 1.22, z: -1.06, ry: PI, low: 1 }))
 ];
+// 会員の棚は、1台ずつ正面に立てる位置を用意する
+export const BAY_COUNT = BAYS.length;
+BAYS.forEach((b, i) => {
+  const at = d => { const k = .17 + d, x = b.x + Math.sin(b.ry) * k, z = b.z + Math.cos(b.ry) * k; return [Math.max(x, -4.05), b.low ? 1.12 : 1.4, z]; }, t = [b.x, b.low ? .84 : 1.4, b.z];
+  NODES['bay' + i] = { name: '', p: at(b.low ? 1.7 : 1.85), t, bay: true, tall: { p: at(b.low ? 1.65 : 2), t } };
+});
 const FILL = ['#fbf7ee', '#f6f0e2', '#fffdf7', '#efe6d4', '#fbf7ee', '#fffdf7', '#f4ecdb', '#fbf7ee', '#f3ead8', '#24365e', '#c8372d', '#e7b63c', '#2f6b52', '#a9d0dc', '#e3a3a8', '#6b4a35', '#55606b', '#d9763a', '#cbbfe0', '#34343a'];
 
 // 木部をまとめて1つの形にする（描画を軽くするため）
@@ -117,13 +121,12 @@ export class Store {
     this.fillers(filler);
 
     // 看板（押すとその棚へ）
-    for (const b of BAYS) if (b.sign) {
-      const s = SHELVES.find(q => q.id === b.shelf), o = new THREE.Object3D(); o.position.set(b.x, 0, b.z); o.rotation.y = b.ry; o.updateMatrixWorld();
-      const p = o.localToWorld(new V3(0, b.low ? 1.56 : 2.045, b.low ? .02 : .2));
-      this.board(s.name, b.low ? .66 : .56, p, b.ry, b.shelf);
-    }
+    BAYS.forEach((b, i) => {
+      const p = new V3(0, b.low ? 1.51 : 2.045, b.low ? .1 : .2).applyMatrix4(mat4(b.x, 0, b.z, b.ry));
+      this.board('', .84, p, b.ry, 'bay' + i, false, { h: .177, c: D.genreSign(SHELVES.find(q => q.id === b.shelf).name) });
+    });
     this.board('イベント', .6, new V3(3.05, 2.3, -4.44), 0, 'event');
-    this.board('ビジネス', 1.02, new V3(3.55, 2.62, -1.6), 0, 'business', true);
+    this.board('ビジネス・経済', 1.02, new V3(3.55, 2.62, -1.6), 0, 'business', true);
 
     // 絵・植物・照明
     B.i = []; const fr = new Batch(); fr.box(1.02, .76, .04, mat4(.55, 1.78, -4.48)); S.add(fr.mesh(wood));
@@ -136,6 +139,7 @@ export class Store {
     // 床の移動マーク
     const at = tex(D.arrow());
     for (const [id, n] of Object.entries(NODES)) {
+      if (n.bay) continue;
       const m = new THREE.Mesh(new THREE.PlaneGeometry(.46, .46), new THREE.MeshBasicMaterial({ map: at, transparent: true, depthWrite: false, toneMapped: false, opacity: .95 }));
       m.rotation.order = 'YXZ'; m.position.set(n.p[0], .012, n.p[2]); m.userData = { go: id }; S.add(m); this.arrows.push(m);
     }
@@ -180,10 +184,10 @@ export class Store {
     m.castShadow = m.receiveShadow = true; m.frustumCulled = false; m.userData.wall = true; this.scene.add(m); return m;
   }
 
-  board(text, w, p, ry, shelf, hang) {
-    const h = w * .275, black = new THREE.MeshLambertMaterial({ color: '#2c2723' }), face = new THREE.MeshLambertMaterial({ map: tex(D.sign(text), 8), emissive: '#ffffff', emissiveIntensity: .12 }); face.emissiveMap = face.map;
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, .025), [black, black, black, black, face, hang ? face : black]); m.position.copy(p); m.rotation.y = ry; m.castShadow = true; m.userData = { go: shelf }; this.scene.add(m); this.signs = (this.signs || []).concat(m);
-    if (hang) [-.42, .42].forEach(k => { const l = TOP - p.y - h / 2, o = new THREE.Mesh(new THREE.CylinderGeometry(.005, .005, l), black); o.position.set(p.x + k * w, TOP - l / 2, p.z); this.scene.add(o); });
+  board(text, w, p, ry, shelf, hang, own) {
+    const h = own ? own.h : w * .275, black = new THREE.MeshLambertMaterial({ color: '#2c2723' }), face = new THREE.MeshLambertMaterial({ map: tex(own ? own.c : D.sign(text), 8), emissive: '#ffffff', emissiveIntensity: .12 }); face.emissiveMap = face.map;
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, .025), [black, black, black, black, face, hang ? face : black]); m.position.copy(p); m.rotation.y = ry; m.castShadow = true; m.userData = { go: shelf }; if (own && own.g) { m.userData.shelfNo = own.no; own.g.add(m); return m; } this.scene.add(m); (this.genreSigns = this.genreSigns || []).push(m); this.signs = this.genreSigns;
+    if (hang) [-.42, .42].forEach(k => { const l = TOP - p.y - h / 2, o = new THREE.Mesh(new THREE.CylinderGeometry(.005, .005, l), black); o.position.set(p.x + k * w, TOP - l / 2, p.z); m.attach(o); });
   }
 
   leafGeo() {
@@ -235,25 +239,26 @@ export class Store {
   }
 
   /* ---------- 本を並べる ---------- */
-  setBooks(list) {
+  setBooks(list, view = { mode: 'genre' }) {
+    const member = this.member = view.mode === 'member';
     if (this.shelfGroup) { this.scene.remove(this.shelfGroup); this.shelfGroup.traverse(o => { if (o.isMesh) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => { if (m !== this.page && !m.userData.keep) { m.map && m.map.dispose(); m.dispose(); } }); if (o.isInstancedMesh) o.dispose(); }); }
     const G = this.shelfGroup = new THREE.Group(); this.scene.add(G); this.pick = []; this.meshOf = {};
-    const filler = [];
-    for (const s of ['novel', 'design', 'business', 'travel']) {
+    const filler = []; this.genreSigns.forEach(m => { m.visible = !member || m.userData.go === 'event'; }); this.signs = this.genreSigns.filter(m => m.visible);
+    if (member) this.memberBays(G, list, view); else for (const s of BAYS.map(b => b.shelf)) {
       const books = list.filter(b => b.shelf === s && b.type !== 'event').sort((a, b) => (a.sample ? 1 : 0) - (b.sample ? 1 : 0));
-      const rows = this.rows.filter(r => r.b.shelf === s).sort((a, b) => a.rank - b.rank);
-      const use = Math.min(rows.length, Math.max(1, Math.ceil(books.length / 6))); let k = 0;
-      rows.forEach((row, i) => { const n = i < use ? Math.ceil((books.length - k) / (use - i)) : 0; this.fillShelf(G, filler, row, books.slice(k, k + n)); k += n; });
+      const rows = this.rows.filter(r => r.b.shelf === s).sort((a, b) => a.rank - b.rank), pack = books.length > 18; // 多いときは飾りの本をやめて詰めて並べる
+      const show = books.slice(0, 60), use = Math.min(3, Math.max(1, Math.ceil(show.length / 6))); let k = 0;
+      rows.forEach((row, i) => { const n = i < use ? Math.ceil((show.length - k) / (use - i)) : 0; this.fillShelf(G, pack ? null : filler, row, show.slice(k, k + n)); k += n; });
     }
-    this.rows.filter(r => !r.b.shelf).forEach(r => this.fillShelf(G, filler, r, []));
     // 特集台（平積み）
     const by = id => list.find(b => b.id === id), feat = FEATURE.ids.map(by).filter(Boolean), [tx, tz] = this.feature;
-    const flat = feat.length ? feat : list.filter(b => b.type !== 'event').slice(0, 6);
+    const fresh = member ? list.filter(b => !b.sample && b.type !== 'event' && b.shelfNo).slice(-6).reverse() : [];
+    const flat = fresh.length ? fresh : feat.length ? feat : list.filter(b => b.type !== 'event').slice(0, 6);
     flat.forEach((b, i) => {
       const cx = tx - .32 + (i % 3) * .34, cz = tz - .13 + Math.floor(i / 3) * .36, n = 2 + (i * 7) % 4, r = D.rng(b.id);
       for (let j = 0; j < n; j++) { const top = j === n - 1, m = this.book(b, top ? 'cover' : 'plain', BOOK_W, BOOK_H, .034); m.rotation.set(-PI / 2, 0, (r() - .5) * (top ? .14 : .08)); m.position.set(cx, .745 + .017 + j * .034, cz); G.add(m); }
     });
-    const pop = new THREE.Mesh(new THREE.BoxGeometry(.42, .275, .008), [0, 1, 2, 3, 4, 5].map(i => new THREE.MeshLambertMaterial(i === 4 ? { map: tex(D.popCard(FEATURE.title)) } : { color: '#fffaf0' })));
+    const pop = new THREE.Mesh(new THREE.BoxGeometry(.42, .275, .008), [0, 1, 2, 3, 4, 5].map(i => new THREE.MeshLambertMaterial(i === 4 ? { map: tex(D.popCard(fresh.length ? ['新しく', '並んだ本'] : FEATURE.title)) } : { color: '#fffaf0' })));
     pop.position.set(tx - .44, .9, tz - .4); pop.rotation.set(-.16, .1, 0); pop.castShadow = true; pop.userData = { go: 'feature' }; G.add(pop); this.pick.push(pop);
     // 窓辺（面陳列）: 会員が登録した本を優先
     const face = [...list.filter(b => !b.sample && b.type !== 'event'), ...list.filter(b => b.sample && b.face)].slice(0, 7);
@@ -267,20 +272,46 @@ export class Store {
       m.userData = b.empty ? { act: 'addEvent' } : { book: b, kind: 'cover' }; m.receiveShadow = true; G.add(m); this.pick.push(m); if (!b.empty) { this.meshOf[b.id] = m; this.applyCover(b, m, true); }
       const pin = new THREE.Mesh(this._pin || (this._pin = new THREE.SphereGeometry(.013, 10, 8)), this._pinM || (this._pinM = Object.assign(new THREE.MeshLambertMaterial({ color: '#b3402f' }), { userData: { keep: true } }))); pin.position.set(3.05 + cx, 1.5 + cy + h / 2 - .03, -4.436); G.add(pin);
     });
-    G.add(this.fillers(filler));
+    if (filler.length) G.add(this.fillers(filler));
     this.r.shadowMap.needsUpdate = true; this.dirty = true;
+  }
+
+  // 会員の棚: BAYS の1台が1人分。view.shelves は 番号→棚
+  memberBays(G, list, view) {
+    const base = view.page * BAYS.length;
+    BAYS.forEach((b, i) => {
+      const no = base + i + 1; if (no > view.max) return;
+      const s = view.shelves.get(no), o = mat4(b.x, 0, b.z, b.ry), at = (x, y, z) => new V3(x, y, z).applyMatrix4(o);
+      const sg = this.board('', .84, at(0, b.low ? 1.51 : 2.045, b.low ? .1 : .2), b.ry, 'bay' + i, false, { h: .177, no, g: G, c: D.shelfSign(no, s ? s.open ? s.name : '準備中' : '空き棚', s ? s.open ? s.color || undefined : '#8a7862' : '#d9c39c') });
+      this.signs = this.signs.concat(sg);
+      const rows = this.rows.filter(r => r.b === b).sort((p, q) => q.y - p.y), books = s ? list.filter(k => k.shelfNo === no && k.type !== 'event') : [];
+      const say = !s ? ['空いています', view.me ? '押すと、この棚を借りられます' : '会員になると借りられます', 'claim'] : s.mine && !books.length ? ['ようこそ', '押すと、本を置けます', 'add'] : null;
+      if (say) {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(.5, .268, .01), [0, 1, 2, 3, 4, 5].map(k => new THREE.MeshLambertMaterial(k === 4 ? { map: tex(D.card(say[0], say[1]), 8) } : { color: '#fffaf0' })));
+        m.position.copy(at(0, rows[1].y + .14, .08)); m.rotation.set(-.12, b.ry, 0, 'YXZ'); m.castShadow = true; m.userData = { act: say[2], no }; G.add(m); this.pick.push(m);
+      }
+      if (!books.length) return;
+      // 上の段から順に。表紙を見せる本が多くて入りきらないときは、背表紙に替える
+      const use = Math.min(3, Math.max(1, Math.ceil(books.length / 5))); let k = 0;
+      rows.slice(use < 3 && !b.low ? 1 : 0).slice(0, use).forEach((row, j) => { const n = Math.ceil((books.length - k) / (use - j)); this.fillShelf(G, null, row, books.slice(k, k + n)); k += n; });
+    });
   }
 
   fillShelf(G, filler, row, books) {
     const { b, y, d } = row, seed = D.rng(b.x + y + b.z), L = -.57, R = .57, items = []; let need = 0;
-    for (const k of books) { const f = k.face || k.hasCover, w = f ? BOOK_W + .012 : .046 + D.rng(k.id)() * .014; if (need + w > R - L) break; need += w; items.push([k, f, w]); }
-    if (!items.length) return this.fillRow(filler, b, y, L, R, d);
-    let x = L + (R - L - need) * (.3 + seed() * .4); this.fillRow(filler, b, y, L, x, d);
+    const thin = k => .046 + D.rng(k.id)() * .014, wide = BOOK_W + .012, room = R - L;
+    if (!filler) { // 会員の棚は、必ず全冊並べる
+      need = books.reduce((t, k) => t + thin(k), 0); let left = room - need;
+      for (const k of books) { const f = k.face && left >= wide - thin(k); if (f) left -= wide - thin(k); items.push([k, f, f ? wide : thin(k)]); }
+      const sum = items.reduce((t, q) => t + q[2], 0); if (sum > room) items.forEach(q => { q[2] *= room / sum; }); need = Math.min(sum, room);
+    } else for (const k of books) { const f = k.face, w = f ? wide : thin(k); if (need + w > room) break; need += w; items.push([k, f, w]); }
+    if (!items.length) return filler && this.fillRow(filler, b, y, L, R, d);
+    let x = filler ? L + (R - L - need) * (.3 + seed() * .4) : L; if (filler) this.fillRow(filler, b, y, L, x, d);
     for (const [k, f, w] of items) {
       const h = f ? BOOK_H : .272 + D.rng(k.id + 'h')() * .03, m = this.book(k, f ? 'cover' : 'spine', f ? BOOK_W : w - .002, h, f ? .03 : BOOK_W);
       const o = new V3(x + w / 2, y + h / 2, f ? d / 2 - .02 : d / 2 - BOOK_W / 2 - .008); m.position.copy(o.applyMatrix4(mat4(b.x, 0, b.z, b.ry))); m.rotation.set(0, b.ry, 0, 'YXZ'); if (f) m.rotation.x = -.05; G.add(m); x += w;
     }
-    this.fillRow(filler, b, y, x, R, d);
+    if (filler) this.fillRow(filler, b, y, x, R, d);
   }
 
   // 正面(+z)に、表紙または背表紙が来る箱
@@ -307,6 +338,7 @@ export class Store {
     for (const a of this.arrows) { const dx = a.position.x - this.cam.position.x, dz = a.position.z - this.cam.position.z, l = Math.hypot(dx, dz); a.visible = a.userData.go !== this.node && l > .7 && l < 5.4; a.rotation.set(-PI / 2, Math.atan2(-dx, -dz), 0); }
   }
   goTo(id) {
+    const g = BAYS.findIndex(b => b.shelf === id); if (g >= 0) id = 'bay' + g; // ジャンル名でも呼べる
     if (!NODES[id] || this.hero) return Promise.resolve();
     const a = this.aim(id), p0 = this.cam.position.clone(), y0 = this.yaw, q0 = this.pitch, z0 = this.zoom; let dy = a.yaw - y0; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
     this.node = id; this.cb.onMove && this.cb.onMove(id);
@@ -336,7 +368,7 @@ export class Store {
       moved += Math.abs(dx) + Math.abs(dy); if (moved < 7) return; e.style.cursor = 'grabbing';
       const k = this.cam.fov * PI / 180 / innerHeight; this.yaw += dx * k; this.pitch = Math.max(-1.1, Math.min(.8, this.pitch + dy * k)); this.look();
     });
-    const up = v => { if (!pts.delete(v.pointerId)) return; e.style.cursor = 'grab'; if (v.type !== 'pointerup' || moved >= 7 || pts.size) return; const h = find(v.clientX, v.clientY); if (!h) return; const u = h.object.userData; this.cb.onHover(null); if (u.book) this.cb.onBook(u.book, h.object); else if (u.act) this.cb.onAct(u.act); else if (u.go) this.goTo(u.go); else if (h.object === this.floor) { let best, bd = 1.1; for (const [id, n] of Object.entries(NODES)) { const q = Math.hypot(n.p[0] - h.point.x, n.p[2] - h.point.z); if (q < bd && id !== this.node) { bd = q; best = id; } } if (best) this.goTo(best); } };
+    const up = v => { if (!pts.delete(v.pointerId)) return; e.style.cursor = 'grab'; if (v.type !== 'pointerup' || moved >= 7 || pts.size) return; const h = find(v.clientX, v.clientY); if (!h) return; const u = h.object.userData; this.cb.onHover(null); if (u.book) this.cb.onBook(u.book, h.object); else if (u.act) this.cb.onAct(u.act, u.no); else if (u.shelfNo && u.go === this.node) this.cb.onShelf(u.shelfNo); else if (u.go) this.goTo(u.go); else if (h.object === this.woodMesh) { let best = -1, bd = .8; BAYS.forEach((b, i) => { const q = Math.hypot(b.x - h.point.x, b.z - h.point.z); if (q < bd) { bd = q; best = i; } }); if (best >= 0 && this.node !== 'bay' + best) this.goTo('bay' + best); } else if (h.object === this.floor) { let best, bd = 1.1; for (const [id, n] of Object.entries(NODES)) { const q = Math.hypot(n.p[0] - h.point.x, n.p[2] - h.point.z); if (q < bd && id !== this.node) { bd = q; best = id; } } if (best) this.goTo(best); } };
     e.addEventListener('pointerup', up); e.addEventListener('pointercancel', up); e.addEventListener('pointerleave', () => this.cb.onHover(null));
     e.addEventListener('wheel', v => { v.preventDefault(); this.zoomBy(Math.exp(-v.deltaY * .0012)); }, { passive: false });
     e.addEventListener('keydown', v => { const s = .12, k = { ArrowLeft: () => this.yaw += s, ArrowRight: () => this.yaw -= s, ArrowUp: () => this.pitch = Math.min(.8, this.pitch + s * .6), ArrowDown: () => this.pitch = Math.max(-1.1, this.pitch - s * .6), '+': () => this.zoomBy(1.1), '-': () => this.zoomBy(.9) }[v.key]; if (k) { v.preventDefault(); k(); this.look(); } });
