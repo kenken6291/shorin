@@ -8,7 +8,7 @@ window.SHORIN_CONFIG = {
   GAS_API_URL: 'https://script.google.com/macros/s/AKfycbxzKPYIV6kF2ezgrikubnMAva1nmvljhJW8JBbD9-3RO1BqW3j5OmHQA7sz8kYfLAjePg/exec',
 
   // ログイン画面などに表示するバージョン
-  APP_VERSION: 'v1.4.0',
+  APP_VERSION: 'v1.5.0',
 
   // ▼ 見本の本（近代の名作・古典）を棚に並べるか
   SHOW_SAMPLE_BOOKS: true,

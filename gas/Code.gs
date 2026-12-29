@@ -1,5 +1,5 @@
 /**
- * 3Dバーチャル書店「書林」 バックエンド  v1.4.0
+ * 3Dバーチャル書店「書林」 バックエンド  v1.5.0
  * Google Apps Script ウェブアプリ + スプレッドシート + Google Drive + Gemini API
  *
  * ■ 最初に一度だけ: 関数「setup」を実行（シートとフォルダを自動作成します）
@@ -26,7 +26,7 @@
  *   AI_DAILY_LIMIT     会員1人が1日に使えるAIの回数（既定 40）
  */
 
-const APP_VERSION = 'v1.4.0';
+const APP_VERSION = 'v1.5.0';
 const CONSENT_VERSION = '2026-12-29';
 const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/interactions';
 
@@ -188,6 +188,7 @@ const ACTIONS = {
   'admin.status':    { role: 'admin', run: adminStatus_ },
   'admin.rentals':   { role: 'admin', run: adminRentals_ },
   'admin.decide':    { role: 'admin', run: adminDecide_ },
+  'admin.assign':    { role: 'admin', run: adminAssign_ },
   'admin.shelfSet':  { role: 'admin', run: adminShelfSet_ },
   'admin.releaseShelf': { role: 'admin', run: adminReleaseShelf_ },
   'admin.items':     { role: 'admin', run: adminItems_ },
@@ -1052,6 +1053,8 @@ function adminRentals_() {
   const names = {}, count = {}, t = clock_();
   rows_('Users').forEach(function (x) { names[x.user_id] = x; });
   rows_('Items').forEach(function (it) { if (it.deleted !== '1' && it.type !== 'event') count[it.owner_id] = (count[it.owner_id] || 0) + 1; });
+  const shelfOf = {};
+  rows_('Shelves').forEach(function (x) { shelfOf[x.user_id] = Number(x.shelf_no); });
   const who = function (id) { return names[id] ? { owner: names[id].nickname, code: names[id].member_code, stopped: names[id].status !== 'active' } : { owner: '（不明）', code: '' }; };
   return {
     max: maxShelves_(), today: t.date, now: t.time, holiday: isHoliday_(t.date),
@@ -1059,6 +1062,8 @@ function adminRentals_() {
       return Object.assign({ no: Number(x.shelf_no), name: x.name, intro: x.intro, color: x.color, state: shelfState_(x, t), when: scheduleText_(x), next: nextOpen_(x, t),
         books: count[x.user_id] || 0, since: x.created_at, paused: x.paused === '1' }, who(x.user_id), schedOut_(x));
     }).sort(function (a, b) { return a.no - b.no; }),
+    members: Object.keys(names).map(function (id) { return names[id]; }).filter(function (x) { return x.status === 'active'; })
+      .map(function (x) { return { code: x.member_code, nickname: x.nickname, books: count[x.user_id] || 0, no: shelfOf[x.user_id] || 0 }; }),
     requests: rows_('Requests').filter(function (x) { return x.status === 'pending'; }).map(function (x) {
       const cur = rows_('Shelves').filter(function (y) { return y.user_id === x.user_id; })[0];
       return Object.assign(requestOut_(x), who(x.user_id), { current: cur ? Number(cur.shelf_no) : 0, books: count[x.user_id] || 0 });
@@ -1103,22 +1108,65 @@ function decide_(q, tell) {
   return { no: done.no, mailed: mailed };
 }
 
-/** 管理者による変更: 場所の移動、期間、曜日・時間帯、一時停止 */
+/** 会員に送るお知らせ。送れなくても処理は止めない */
+function tellMember_(userId, subject, lines) {
+  const u = find_('Users', 'user_id', userId), url = prop_('APP_URL');
+  if (!u || u.status !== 'active') return false;
+  try { mail_(u.email, subject, u.nickname + ' さま\n\n' + lines + (url ? '\n\n' + url : '')); return true; }
+  catch (e) { console.warn('お知らせのメールを送れません: ' + e.message); return false; }
+}
+
+/** 申請なしで会員に割り付ける。使用中の棚は replace が true のときだけ、使う会員を入れ替える */
+function adminAssign_(q) {
+  const t = targetUser_(q.code), no = Number(q.no);
+  if (t.status !== 'active') fail_('STOPPED', '利用停止中の会員には割り付けできません。');
+  const row = Object.assign(readLook_(q, t), readTerm_(q.terms || {}), readHours_(q.terms || {}), { updated_at: now_(), paused: '' });
+  const before = withLock_(function () {
+    const all = rows_('Shelves'), had = all.filter(function (x) { return x.user_id === t.user_id; })[0];
+    if (had) fail_('SHELF', t.nickname + 'さんは、すでに' + had.shelf_no + '番を使っています。場所を変えるときは「移動・入れ替え」をお使いください。');
+    const cur = all.filter(function (x) { return Number(x.shelf_no) === no; })[0];
+    if (cur && !q.replace) fail_('SHELF', no + '番は使用中です。');
+    if (!cur && !freeShelfNo_(all, no)) fail_('SHELF', '棚の番号をご確認ください。');
+    const old = cur ? cur.user_id : '';
+    if (cur) update_('Shelves', cur, Object.assign(row, { user_id: t.user_id, created_at: now_() }));
+    else append_('Shelves', Object.assign(row, { shelf_no: no, user_id: t.user_id, created_at: now_() }));
+    rows_('Requests').filter(function (x) { return x.user_id === t.user_id && x.status === 'pending'; })
+      .forEach(function (x) { update_('Requests', x, { status: 'approved', admin_note: '管理者が割り付け', decided_at: now_(), shelf_no: no }); });
+    return old;
+  });
+  let mailed = false;
+  if (q.notify) {
+    mailed = tellMember_(t.user_id, '貸し棚をご用意しました', '貸し棚「' + row.name + '」をご用意しました。\n\n場所: ' + no + '番\n期間: ' + (row.start_date ? dateJa_(row.start_date) : 'すぐ') + '〜' +
+      (row.end_date ? dateJa_(row.end_date) : '期限なし') + '\n表示: ' + scheduleText_(row) + '\n\nメニューの「わたしの貸し棚」から、本を置いたり名前を変えたりできます。');
+    if (before) tellMember_(before, '貸し棚の利用終了のお知らせ', no + '番の貸し棚は、利用を終了しました。\n登録した本は消えていません。ジャンルの棚には、公開範囲の設定どおりに並びます。');
+  }
+  return { no: no, mailed: mailed };
+}
+
+/** 管理者による変更: 移動・入れ替え、名前、期間、曜日・時間帯、一時停止 */
 function adminShelfSet_(q) {
-  return withLock_(function () {
+  const moved = [];
+  const no = withLock_(function () {
     const x = find_('Shelves', 'shelf_no', String(Number(q.no)));
     if (!x) fail_('NOT_FOUND', 'この棚は、いま使われていません。');
     const patch = { updated_at: now_() };
+    if (q.name !== undefined) Object.assign(patch, readLook_(q, find_('Users', 'user_id', x.user_id) || {}));
     if (q.terms) Object.assign(patch, readTerm_(q.terms), readHours_(q.terms));
     if (q.paused !== undefined) patch.paused = q.paused ? '1' : '';
-    if (q.newNo && Number(q.newNo) !== Number(q.no)) {
-      const no = freeShelfNo_(rows_('Shelves'), Number(q.newNo));
-      if (!no) fail_('SHELF', q.newNo + '番は使用中です。空いている場所を選んでください。');
-      patch.shelf_no = String(no);
+    const to = Number(q.newNo) || 0, from = Number(q.no);
+    if (to && to !== from) {
+      const all = rows_('Shelves'), other = all.filter(function (y) { return Number(y.shelf_no) === to; })[0];
+      if (other && !q.swap) fail_('SHELF', to + '番は使用中です。');
+      if (!other && !freeShelfNo_(all, to)) fail_('SHELF', '棚の番号をご確認ください。');
+      if (other) { update_('Shelves', other, { shelf_no: String(from), updated_at: now_() }); moved.push([other.user_id, to, from]); }
+      patch.shelf_no = String(to);
+      moved.push([x.user_id, from, to]);
     }
     update_('Shelves', x, patch);
-    return { no: Number(x.shelf_no) };
+    return Number(x.shelf_no);
   });
+  if (q.notify) moved.forEach(function (m) { tellMember_(m[0], '貸し棚の場所が変わりました', '貸し棚の場所を、' + m[1] + '番から' + m[2] + '番へ移しました。\n本や表示時間の設定は、そのまま引き継いでいます。'); });
+  return { no: no };
 }
 
 function adminReleaseShelf_(q) {

@@ -1,7 +1,7 @@
-import { SAMPLE_BOOKS, SHELVES } from './js/books.js?v=1.4.0';
-import { api, online, hasToken, setToken, store, whenLost } from './js/api.js?v=1.4.0';
-import * as V from './js/voice.js?v=1.4.0';
-import { dress } from './js/draw.js?v=1.4.0';
+import { SAMPLE_BOOKS, SHELVES } from './js/books.js?v=1.5.0';
+import { api, online, hasToken, setToken, store, whenLost } from './js/api.js?v=1.5.0';
+import * as V from './js/voice.js?v=1.5.0';
+import { dress } from './js/draw.js?v=1.5.0';
 
 const C = window.SHORIN_CONFIG, $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -13,7 +13,7 @@ const PER = 12; // 店内の棚の数＝1ページに並ぶ会員の棚
 const COLORS = [['#2c2723', '墨'], ['#25463f', '深緑'], ['#24365e', '紺'], ['#7a2a2a', 'えんじ'], ['#6b4a2a', '茶'], ['#f7eedb', '生成り']];
 
 /* ---------- 小さな道具 ---------- */
-let tt; function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 4200); }
+let tt; function toast(m) { const t = $('#toast'); t.textContent = m; try { t.popover = 'manual'; if (t.matches(':popover-open')) t.hidePopover(); t.showPopover(); } catch (_) { /* 古いブラウザは通常表示 */ } t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 4200); }
 const dlg = $('#dlg'), body = $('#dBody');
 function open(title, html, wide) { dlg.classList.toggle('wide', !!wide); V.stopListening(); $('#dTitle').textContent = title; body.onclick = null; body.innerHTML = html; $('#dClose').hidden = locked(); body.scrollTop = 0; if (!dlg.open) dlg.showModal(); return body; }
 $('#dClose').onclick = () => dlg.close(); // 欄外を押して閉じるのは、入力欄のない画面だけ（入力中の内容が消えないように）
@@ -122,17 +122,17 @@ function plan(room, max, cell) { // cell(n) → { cls, sub, title, off }
   return `<div class="plan"><i class="win">窓</i><i class="door">入口</i>${CELL.map(([c, w], i) => { const n = room * PER + i + 1; if (n > max) return ''; const k = cell(n); return `<button type="button" data-no="${n}" class="${k.cls || ''}" style="grid-area:${w}/${c}" ${k.off ? 'disabled' : ''} title="${esc(k.title || '')}" aria-label="${esc(`${n}番 ${k.title || ''}`)}"><b>${n}</b>${k.sub ? `<small>${k.sub}</small>` : ''}</button>`; }).join('')}</div>`;
 }
 /** 場所えらび。used: 使用中の番号, own: 自分の番号 */
-function picker(box, { used, own = 0, value = 0, any = true, max = S.max }) {
+function picker(box, { used, own = 0, value = 0, any = true, max = S.max, swap = false }) {
   let v = value, room = Math.floor(((v || own || 1) - 1) / PER); const rooms = Math.ceil(max / PER);
   const draw = () => {
-    box.innerHTML = `<div class="pk"><button type="button" class="btn sm" data-r="-1" ${room ? '' : 'disabled'} aria-label="前の部屋">＜</button><b>第${room + 1}室（全${rooms}室）</b><button type="button" class="btn sm" data-r="1" ${room < rooms - 1 ? '' : 'disabled'} aria-label="次の部屋">＞</button></div>${plan(room, max, n => { const o = used.has(n) && n !== own; return { off: o, cls: (o ? 'used' : 'free') + (n === v ? ' sel' : ''), sub: n === v ? '選択中' : o ? '使用中' : n === own ? 'いまの棚' : '空き', title: o ? '使用中' : '空き' }; })}
+    box.innerHTML = `<div class="pk"><button type="button" class="btn sm" data-r="-1" ${room ? '' : 'disabled'} aria-label="前の部屋">＜</button><b>第${room + 1}室（全${rooms}室）</b><button type="button" class="btn sm" data-r="1" ${room < rooms - 1 ? '' : 'disabled'} aria-label="次の部屋">＞</button></div>${plan(room, max, n => { const o = used.has(n) && n !== own; return { off: o && !swap, cls: (o ? 'used' : 'free') + (n === v ? ' sel' : ''), sub: n === v ? o ? '入れ替え' : '選択中' : o ? '使用中' : n === own ? 'いまの棚' : '空き', title: o ? '使用中' : '空き' }; })}
     <p class="note">${v ? `<b>${spot(v)}</b> を選んでいます。` : any ? '場所はおまかせです。見取り図の番号を押すと指定できます。' : ''}${any && v ? ' <button type="button" class="lk" data-any>おまかせにする</button>' : ''}</p>`;
   };
   box.onclick = e => { const a = e.target.closest('[data-r]'), n = e.target.closest('[data-no]'); if (a) room += +a.dataset.r; else if (n) v = +n.dataset.no; else if (e.target.closest('[data-any]')) v = 0; else return; draw(); };
   draw(); return { get value() { return v; } };
 }
 
-const look = (v, n) => `<label class="f"><span>棚の名前</span><input name="name" maxlength="16" required value="${esc(v.name || S.me.nickname + 'の本棚')}"></label>
+const look = v => `<label class="f"><span>棚の名前</span><input name="name" maxlength="16" required value="${esc(v.name ?? S.me.nickname + 'の本棚')}"></label>
   <label class="f"><span>紹介</span>${mic(`<textarea name="intro" id="si" maxlength="200" style="min-height:80px" placeholder="例：旅と猫の本を集めています">${esc(v.intro)}</textarea>`, 'si')}</label><div class="f"><span>看板の色</span><div class="sws">${COLORS.map(([k, t]) => `<label title="${t}"><input type="radio" name="color" value="${k}" aria-label="${t}" ${k === (v.color || COLORS[0][0]) ? 'checked' : ''}><i style="background:${k}"></i></label>`).join('')}</div></div>`;
 const readLook = f => ({ name: f.name.value, intro: f.intro.value, color: f.color.value });
 
@@ -187,18 +187,45 @@ async function rentals(msg = '') {
   const el = open('貸し棚の管理', `<div class="msg">${esc(msg)}</div><p class="note" style="margin:0 0 10px">${dateText(d.today)}${d.holiday ? '・祝日' : ''} ${d.now} 現在　使用中 ${d.shelves.length} / ${d.max}台</p>
   <div class="chips">${['all', 'on', 'off', 'soon', 'near', 'ended', 'paused', 'wish', 'free'].map(k => `<button data-f="${k}" aria-pressed="${rentFilter === k}" class="c-${k}"><i></i>${k === 'all' ? 'すべて' : NAME[k]} <b>${k === 'all' ? d.max : cnt(k)}</b></button>`).join('')}</div>
   ${d.requests.length ? `<h3>承認待ちの申請（${d.requests.length}件）</h3><div class="cards">${d.requests.map(q => `<div class="manage"><span class="tag sel">${q.kind === 'change' ? '変更' : '新規'}</span> <b>${esc(q.name)}</b><br><small>${esc(q.owner)} さん（${esc(q.code)}）　本 ${q.books}冊</small><dl class="facts" style="margin:8px 0 0"><dt>場所</dt><dd>${q.kind === 'change' ? `${q.current}番 → ` : ''}${q.no ? spot(q.no) + (by.has(q.no) && q.no !== q.current ? ' <span class="tag bad">使用中</span>' : '') : 'おまかせ'}</dd><dt>期間</dt><dd>${term(q)}</dd><dt>表示</dt><dd>${esc(q.when)}</dd>${q.intro ? `<dt>紹介</dt><dd>${esc(q.intro)}</dd>` : ''}${q.message ? `<dt>連絡</dt><dd>${esc(q.message)}</dd>` : ''}</dl><div class="row"><button class="btn main sm" data-ok="${esc(q.id)}">承認する</button><button class="btn sm" data-ed="${esc(q.id)}">条件を変えて承認</button><button class="btn sm" data-ng="${esc(q.id)}">見送る</button></div></div>`).join('')}</div>` : '<p class="note">承認待ちの申請はありません。</p>'}
-  <h3>見取り図</h3><div class="rooms">${Array.from({ length: Math.ceil(d.max / PER) }, (_, i) => `<section><h4>第${i + 1}室</h4>${plan(i, d.max, n => { const x = by.get(n), k = st(n); return { cls: `s-${k}${x && near(x) ? ' near' : ''}${hit(n) ? '' : ' dim'}`, sub: x ? esc([...x.owner].slice(0, 4).join('')) : k === 'wish' ? '申請' : '', title: NAME[k] + (x ? ` ${x.name} ${x.owner}さん` : '') }; })}</section>`).join('')}</div>
+  <div class="mvh"><h3>見取り図</h3><button class="btn sm" id="mvb">棚を移動・入れ替え</button></div><p class="note" style="margin:0 0 10px">空いている棚を押すと、会員に割り付けできます。使用中の棚を押すと、設定を変えられます。</p><div id="mv" hidden></div><div class="rooms">${Array.from({ length: Math.ceil(d.max / PER) }, (_, i) => `<section><h4>第${i + 1}室</h4>${plan(i, d.max, n => { const x = by.get(n), k = st(n); return { cls: `s-${k}${x && near(x) ? ' near' : ''}${hit(n) ? '' : ' dim'}`, sub: x ? esc([...x.owner].slice(0, 4).join('')) : k === 'wish' ? '申請' : '', title: NAME[k] + (x ? ` ${x.name} ${x.owner}さん` : '') }; })}</section>`).join('')}</div>
   <h3>一覧</h3><div class="list">${all.filter(n => by.has(n) && hit(n)).map(n => { const x = by.get(n); return `<button class="li" data-no="${n}"><span class="no s-${x.state}">${n}</span><div><b>${esc(x.name)}</b><small>${esc(x.owner)} さん${x.stopped ? '（会員停止中）' : ''}　本 ${x.books}冊　${term(x)}${near(x) ? `　<b class="warn">あと${left(x)}日</b>` : ''}</small><small>${esc(x.when)}${x.state !== 'on' && x.next ? `　次は ${esc(x.next)}` : ''}</small></div><span class="tag t-${x.state}">${STATE[x.state]}</span></button>`; }).join('') || '<p>あてはまる棚はありません。</p>'}</div>`, true);
-  body.scrollTop = scroll; const Q = i => d.requests.find(q => q.id === i), used = new Set(by.keys()), on = (s, f) => el.querySelectorAll(s).forEach(x => { x.onclick = () => f(x); });
+  body.scrollTop = msg ? 0 : scroll; const Q = i => d.requests.find(q => q.id === i), used = new Set(by.keys()), on = (s, f) => el.querySelectorAll(s).forEach(x => { x.onclick = () => f(x); });
   const done = async (r, t) => { await load(); await rentals(t + (r.mailed ? '結果をメールでお知らせしました。' : 'メールは送れませんでした。直接お知らせください。')); };
   on('[data-f]', x => { rentFilter = x.dataset.f; rentals(); });
   on('[data-ok]', x => busy(x, '承認中…', async () => { const r = await api('admin.decide', { id: x.dataset.ok, approve: true }); await done(r, `${r.no}番で承認しました。`); }));
   on('[data-ng]', x => { const q = Q(x.dataset.ng), e2 = open('申請を見送る', `<div class="msg"></div><p style="margin-bottom:12px"><b>${esc(q.name)}</b>（${esc(q.owner)} さん）</p><form><label class="f"><span>申請者へのひとこと</span><textarea name="note" maxlength="300" placeholder="理由や、別の案があれば"></textarea></label><div class="row"><button class="btn main">見送る</button><button type="button" class="btn" data-act="rentals">戻る</button></div></form>`), f = e2.querySelector('form'); f.onsubmit = e => { e.preventDefault(); busy(f.querySelector('.main'), '送信中…', async () => { const r = await api('admin.decide', { id: q.id, approve: false, note: f.note.value }); await done(r, '見送りにしました。'); }); }; });
   on('[data-ed]', x => { const q = Q(x.dataset.ed), e2 = open('条件を変えて承認', `<div class="msg"></div><p style="margin-bottom:8px"><b>${esc(q.name)}</b>（${esc(q.owner)} さん）</p><form><h3>場所</h3><div id="pkb"></div>${schedForm(q)}<label class="f" style="margin-top:14px"><span>申請者へのひとこと</span><textarea name="note" maxlength="300" style="min-height:76px"></textarea></label><div class="row"><button class="btn main">この条件で承認する</button><button type="button" class="btn" data-act="rentals">戻る</button></div></form>`), f = e2.querySelector('form'), ok = q.no && (!used.has(q.no) || q.no === q.current), pk = picker($('#pkb'), { used, own: q.current, value: ok ? q.no : q.current, max: d.max }); bindSched(f); f.onsubmit = e => { e.preventDefault(); busy(f.querySelector('.main'), '承認中…', async () => { const r = await api('admin.decide', { id: q.id, approve: true, no: pk.value, terms: readSched(f), note: f.note.value }); await done(r, `${r.no}番で承認しました。`); }); }; });
+  /* 移動・入れ替え: 動かす棚 → 移す先 の順に押す */
+  let mv = null; const bar = $('#mv'), mark = () => el.querySelectorAll('.rooms [data-no]').forEach(c => { c.classList.toggle('sel', !!mv && (+c.dataset.no === mv.a || +c.dataset.no === mv.b)); });
+  const show = () => {
+    $('#mvb').textContent = mv ? '移動をやめる' : '棚を移動・入れ替え'; el.querySelector('.rooms').classList.toggle('moving', !!mv); bar.hidden = !mv; mark(); if (!mv) return; const A = by.get(mv.a), B = by.get(mv.b);
+    bar.className = 'msg mvbar'; bar.innerHTML = !mv.a ? '<b>1. 動かす棚</b>を押してください。' : !mv.b ? `<b>${mv.a}番 ${esc(A.name)}</b> を動かします。<b>2. 移す先</b>を押してください。使用中の棚を選ぶと、入れ替えになります。` :
+      `<b>${mv.a}番 ${esc(A.name)}</b> ${B ? '⇄' : '→'} <b>${mv.b}番 ${B ? esc(B.name) : '（空き）'}</b><label class="ckl"><input type="checkbox" id="mvn" checked>会員にメールで知らせる</label><div class="row" style="margin-top:8px"><button class="btn main sm" id="mvgo">${B ? '入れ替える' : '移動する'}</button><button class="btn sm" id="mvre">選び直す</button></div>`;
+    const go = $('#mvgo'); if (go) { go.onclick = () => busy2(go, async () => { await api('admin.shelfSet', { no: mv.a, newNo: mv.b, swap: !!B, notify: $('#mvn').checked }); await load(); await rentals(B ? `${mv.a}番と${mv.b}番を入れ替えました。` : `${mv.a}番から${mv.b}番へ移しました。`); }); $('#mvre').onclick = () => { mv = {}; show(); }; }
+  };
+  const busy2 = (b, f) => busy(b, '処理中…', f);
+  $('#mvb').onclick = () => { mv = mv ? null : {}; show(); if (mv) bar.scrollIntoView({ block: 'nearest' }); };
+  const step2 = n => { if (!mv.a) { if (!by.has(n)) return toast('使用中の棚を選んでください。'); mv.a = n; } else if (n === mv.a) mv = {}; else mv.b = n; show(); };
+  const mem = c => d.members.find(x => x.code === c);
+
+  /* 会員をえらぶ欄 */
+  const people = (box, onPick) => {
+    const l = d.members.filter(x => !x.no).sort((p, q) => p.nickname.localeCompare(q.nickname, 'ja')), wait = new Set(d.requests.map(q => q.code));
+    box.innerHTML = l.length ? `${l.length > 6 ? '<input id="mq" type="search" placeholder="ニックネームか会員番号でさがす" aria-label="会員をさがす" autocomplete="off" style="margin-bottom:8px">' : ''}<div class="ppl">${l.map(x => `<label class="ck" data-k="${esc(fold(x.nickname + x.code))}"><input type="radio" name="code" value="${esc(x.code)}" required><span><b>${esc(x.nickname)}${wait.has(x.code) ? ' <span class="tag sel">申請中</span>' : ''}</b><small>${esc(x.code)}　本 ${x.books}冊</small></span></label>`).join('')}</div><p class="note">棚をまだ持っていない会員だけが出ます。</p>` : '<p class="msg">割り付けできる会員がいません。全員が棚を使っているか、会員がまだいません。</p>';
+    const q = $('#mq'); if (q) q.oninput = () => box.querySelectorAll('[data-k]').forEach(c => { c.hidden = !c.dataset.k.includes(fold(q.value)); }); box.onchange = e => { if (e.target.name === 'code') onPick(mem(e.target.value)); }; return l.length;
+  };
+  /* 割り付け。x があれば、使う会員の変更 */
+  const assign = (n, x) => {
+    const e2 = open(x ? `${n}番　使う会員を変える` : `${n}番に割り付ける`, `<div class="msg">${x ? `いまは ${esc(x.owner)} さんの「${esc(x.name)}」です。変えると、${esc(x.owner)} さんの利用は終わります（本の登録は残ります）。` : `${spot(n)}。申請がなくても、すぐに使えるようになります。`}</div><form><h3>使う会員</h3><div id="pp"></div><h3>棚について</h3>${look({ name: '', ...(x ? { color: x.color } : {}) })}${schedForm(x || {})}<label class="ck"><input type="checkbox" name="notify" checked><span><b>会員にメールで知らせる</b></span></label><div class="row"><button class="btn main">${x ? 'この会員に変える' : '割り付ける'}</button><button type="button" class="btn" data-act="rentals">戻る</button></div></form>`), f = e2.querySelector('form'); let auto = '';
+    const any = people($('#pp'), m => { const q = d.requests.find(k => k.code === m.code), nm = q ? q.name : [...m.nickname].slice(0, 12).join('') + 'の本棚'; if (!f.name.value || f.name.value === auto) f.name.value = auto = nm; if (q && !f.intro.value) f.intro.value = q.intro; }); f.querySelector('.main').disabled = !any; bindSched(f);
+    f.onsubmit = e => { e.preventDefault(); busy(f.querySelector('.main'), '処理中…', async () => { const r = await api('admin.assign', { no: n, code: f.code.value, replace: !!x, ...readLook(f), terms: readSched(f), notify: f.notify.checked }), who = mem(f.code.value).nickname; await load(); await rentals(`${n}番を ${who} さんに割り付けました。${f.notify.checked ? r.mailed ? 'メールでお知らせしました。' : 'メールは送れませんでした。直接お知らせください。' : ''}`); }); };
+  };
   on('[data-no]', b => {
-    const n = +b.dataset.no, x = by.get(n); if (!x) { const q = wish.get(n); return q ? el.querySelector(`[data-ok="${CSS.escape(q.id)}"]`).closest('.manage').scrollIntoView({ block: 'center' }) : toast(`${spot(n)} は空いています。`); }
-    const e2 = open(`${n}番　${x.name}`, `<div class="msg"></div><p><span class="tag t-${x.state}">${STATE[x.state]}</span>　${esc(x.owner)} さん（${esc(x.code)}）　本 ${x.books}冊</p>${x.intro ? `<p class="word" style="margin:10px 0 0">${esc(x.intro)}</p>` : ''}<p class="note">${spot(n)}　利用開始 ${esc(x.since.slice(0, 10))}</p><div class="row"><button class="btn sm" id="ps">${x.paused ? '表示を再開する' : '一時停止する'}</button><button class="btn sm" id="fr">棚を空ける</button><button class="btn sm" data-act="rentals">戻る</button></div><form style="margin-top:20px"><h3>場所</h3><div id="pkb"></div>${schedForm(x)}<button class="btn main" style="width:100%">変更を保存</button></form>`), f = e2.querySelector('form'), pk = picker($('#pkb'), { used, own: n, value: n, any: false, max: d.max }); bindSched(f);
-    f.onsubmit = e => { e.preventDefault(); busy(f.querySelector('.main'), '保存中…', async () => { const r = await api('admin.shelfSet', { no: n, newNo: pk.value, terms: readSched(f) }); await load(); await rentals(`${r.no}番の設定を保存しました。`); }); };
+    const n = +b.dataset.no, x = by.get(n); if (mv && b.closest('.rooms')) return step2(n);
+    if (!x) { const q = wish.get(n); if (q) { toast('この場所には申請が届いています。'); return el.querySelector(`[data-ok="${CSS.escape(q.id)}"]`).closest('.manage').scrollIntoView({ block: 'center' }); } return assign(n); }
+    const e2 = open(`${n}番　${x.name}`, `<div class="msg"></div><p><span class="tag t-${x.state}">${STATE[x.state]}</span>　${esc(x.owner)} さん（${esc(x.code)}）　本 ${x.books}冊</p><p class="note">${spot(n)}　利用開始 ${esc(x.since.slice(0, 10))}</p><div class="row"><button class="btn sm" id="as">使う会員を変える</button><button class="btn sm" id="ps">${x.paused ? '表示を再開する' : '一時停止する'}</button><button class="btn sm" id="fr">棚を空ける</button><button class="btn sm" data-act="rentals">戻る</button></div><form style="margin-top:20px"><h3>場所</h3><p class="note" style="margin:0 0 8px">使用中の番号を選ぶと、その棚と入れ替わります。</p><div id="pkb"></div><h3>棚について</h3>${look(x)}${schedForm(x)}<label class="ck" id="nt"><input type="checkbox" name="notify" checked><span><b>場所を変えたら、会員にメールで知らせる</b></span></label><button class="btn main" style="width:100%">変更を保存</button></form>`), f = e2.querySelector('form'), pk = picker($('#pkb'), { used, own: n, value: n, any: false, max: d.max, swap: true }); bindSched(f);
+    f.onsubmit = e => { e.preventDefault(); const o = by.get(pk.value), sw = o && pk.value !== n; busy(f.querySelector('.main'), '保存中…', async () => { const r = await api('admin.shelfSet', { no: n, newNo: pk.value, swap: !!sw, notify: f.notify.checked, ...readLook(f), terms: readSched(f) }); await load(); await rentals(sw ? `${n}番と${r.no}番を入れ替えて、設定を保存しました。` : r.no !== n ? `${n}番から${r.no}番へ移して、設定を保存しました。` : `${r.no}番の設定を保存しました。`); }); };
+    $('#as').onclick = () => assign(n, x);
     $('#ps').onclick = e => busy(e.currentTarget, '処理中…', async () => { await api('admin.shelfSet', { no: n, paused: !x.paused }); await load(); await rentals(x.paused ? `${n}番の表示を再開しました。` : `${n}番を一時停止しました。本人以外には見えません。`); });
     $('#fr').onclick = e => { const t = e.currentTarget; if (!t.dataset.ok) { t.dataset.ok = 1; t.textContent = '本当に空ける（本の登録は残ります）'; t.classList.add('main'); return; } busy(t, '処理中…', async () => { await api('admin.releaseShelf', { no: n }); await load(); await rentals(`${n}番を空けました。`); }); };
   });
@@ -428,7 +455,7 @@ async function entrance() {
   const chars = SAMPLE_BOOKS.map(b => b.title + b.author).join('') + SHELVES.map(s => s.name).join('') + '年の瀬に開きたい本書林';
   await wait(document.fonts.load('700 40px "Shippori Mincho"', chars).then(f => Promise.all([document.fonts.load('800 40px "Shippori Mincho"', chars), document.fonts.load('600 40px "Shippori Mincho"', chars)])).catch(() => {}), 4000);
   try {
-    const { Store } = await import('./js/store3d.js?v=1.4.0');
+    const { Store } = await import('./js/store3d.js?v=1.5.0');
     S.shop = new Store($('#shop'), $('#hero'), { getCover, onBook: showBook, onAct: (a, no) => ACT[a] && ACT[a](null, no), onShelf: shelfInfo, onMove: () => setTimeout(where), onHover(b, x, y) { const t = $('#tip'); t.hidden = !b; if (b) { t.textContent = b.title; t.style.left = Math.max(90, Math.min(innerWidth - 90, x)) + 'px'; t.style.top = Math.max(60, y) + 'px'; } } });
     S.books = C.SHOW_SAMPLE_BOOKS ? SAMPLE_BOOKS : []; stock();
   } catch (e) { console.error(e); $('#bar').style.background = '#efe2ca'; toast('この端末では3Dを表示できません。「売り場」の一覧から本を選べます。'); }

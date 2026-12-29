@@ -1,7 +1,7 @@
 // 3D店内。棚・本・光・移動・本を手に取る動き
 import * as THREE from '../vendor/three.module.min.js';
-import * as D from './draw.js?v=1.4.0';
-import { SHELVES, FEATURE } from './books.js?v=1.4.0';
+import * as D from './draw.js?v=1.5.0';
+import { SHELVES, FEATURE } from './books.js?v=1.5.0';
 
 const W = 10, H = 9, TOP = 3.2, PI = Math.PI;
 const BOOK_H = .3, BOOK_W = .211, V3 = THREE.Vector3;
